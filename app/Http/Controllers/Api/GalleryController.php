@@ -15,6 +15,8 @@ class GalleryController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Gallery::with('news:news_id,title,slug')
+            ->orderByRaw('CASE WHEN collage_order IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('collage_order')
             ->orderByDesc('created_at');
 
         if ($request->has('news_id')) {

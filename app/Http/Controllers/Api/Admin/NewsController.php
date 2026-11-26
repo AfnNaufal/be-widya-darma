@@ -215,6 +215,8 @@ class NewsController extends Controller
      */
     protected function syncNewsGalleries(News $news, array $processedPhotos): void
     {
+        $nextCollageOrder = ((int) Gallery::max('collage_order')) + 1;
+
         foreach ($processedPhotos as $photo) {
             Gallery::create([
                 'admin_id' => $news->admin_id,
@@ -223,6 +225,7 @@ class NewsController extends Controller
                 'image_url' => $photo['image_url'],
                 'caption' => $photo['caption'],
                 'sort_order' => $photo['sort_order'],
+                'collage_order' => $nextCollageOrder++,
                 'is_cover' => $photo['is_cover'],
                 'created_at' => now(),
             ]);

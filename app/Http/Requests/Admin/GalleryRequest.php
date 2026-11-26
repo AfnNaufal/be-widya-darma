@@ -18,6 +18,7 @@ class GalleryRequest extends AdminRequest
             'image_url' => [$imageRule, 'nullable', 'string'],
             'image' => ['nullable'],
             'caption' => ['nullable', 'string', 'max:255'],
+            'collage_order' => ['nullable', 'integer', 'min:1'],
         ];
     }
 }

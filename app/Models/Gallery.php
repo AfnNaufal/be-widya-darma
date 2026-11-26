@@ -23,6 +23,7 @@ class Gallery extends Model
         'image_url',
         'caption',
         'sort_order',
+        'collage_order',
         'is_cover',
         'created_at',
     ];
@@ -31,6 +32,7 @@ class Gallery extends Model
     {
         return [
             'sort_order' => 'integer',
+            'collage_order' => 'integer',
             'is_cover' => 'boolean',
             'created_at' => 'datetime',
         ];
