@@ -29,6 +29,9 @@ class FrontendIntegrationAndWebpTest extends TestCase
 
         $relativeDiskPath = str_replace('/storage/', '', $path);
         Storage::disk('public')->assertExists($relativeDiskPath);
+
+        $bytes = Storage::disk('public')->get($relativeDiskPath);
+        $this->assertTrue($service->isValidWebpBytes((string) $bytes), 'Output file must have valid RIFF....WEBP magic bytes.');
     }
 
     public function test_image_upload_service_converts_uploaded_file_to_webp(): void
@@ -45,6 +48,9 @@ class FrontendIntegrationAndWebpTest extends TestCase
 
         $relativeDiskPath = str_replace('/storage/', '', $path);
         Storage::disk('public')->assertExists($relativeDiskPath);
+
+        $bytes = Storage::disk('public')->get($relativeDiskPath);
+        $this->assertTrue($service->isValidWebpBytes((string) $bytes), 'Output file must have valid RIFF....WEBP magic bytes.');
     }
 
     public function test_image_upload_service_preserves_static_frontend_paths(): void
@@ -82,8 +88,9 @@ class FrontendIntegrationAndWebpTest extends TestCase
         $this->assertStringStartsWith('/storage/gallery/', (string) $path);
         $this->assertStringEndsWith('.webp', (string) $path);
 
-        // Verifikasi gambar .webp dapat langsung diakses oleh halaman publik
+        // Verifikasi gambar .webp dapat langsung diakses oleh halaman publik dengan Content-Type image/webp
         $publicImageResponse = $this->get((string) $path);
         $publicImageResponse->assertStatus(200);
+        $this->assertStringContainsString('image/webp', (string) $publicImageResponse->headers->get('Content-Type'));
     }
 }

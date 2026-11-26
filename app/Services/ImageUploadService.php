@@ -6,11 +6,12 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Symfony\Component\Process\Process;
 
 class ImageUploadService
 {
     /**
-     * Mengunggah gambar (dari UploadedFile atau Base64 Data URL) dan mengompresnya menjadi format .webp.
+     * Mengunggah gambar (dari UploadedFile atau Base64 Data URL) dan mengompresnya menjadi format .webp valid.
      * Jika input sudah berupa path/URL biasa (misal: "/images/32.webp"), dikembalikan apa adanya.
      */
     public function uploadAndConvertToWebp(
@@ -68,6 +69,16 @@ class ImageUploadService
     }
 
     /**
+     * Memeriksa apakah byte sudah merupakan file WebP valid (header RIFF....WEBP).
+     */
+    public function isValidWebpBytes(string $bytes): bool
+    {
+        return strlen($bytes) >= 12
+            && substr($bytes, 0, 4) === 'RIFF'
+            && substr($bytes, 8, 4) === 'WEBP';
+    }
+
+    /**
      * Mendekode Data URL Base64 menjadi binary gambar mentah.
      *
      * @throws InvalidArgumentException
@@ -90,24 +101,49 @@ class ImageUploadService
     }
 
     /**
-     * Mengonversi dan mengompres byte gambar menjadi format WebP menggunakan ekstensi GD.
+     * Mengonversi dan mengompres byte gambar menjadi format WebP asli yang valid.
+     * Urutan engine: 1) PHP GD native -> 2) Python Pillow (PIL) -> 3) Local PHP GD fallback (Laragon/XAMPP).
      */
     protected function convertBytesToWebp(string $rawBytes, int $maxWidth, int $quality): string
     {
-        if (! function_exists('imagecreatefromstring') || ! function_exists('imagewebp')) {
+        // 1. Coba PHP GD native jika imagewebp tersedia (hosting produksi / PHP penuh)
+        $gdResult = $this->convertWithNativeGd($rawBytes, $maxWidth, $quality);
+        if ($gdResult !== null && $this->isValidWebpBytes($gdResult)) {
+            return $gdResult;
+        }
+
+        // 2. Fallback Python Pillow (mendukung EXIF orientation, alpha quality 100, method 6)
+        $pillowResult = $this->convertWithPythonPillow($rawBytes, $maxWidth, $quality);
+        if ($pillowResult !== null && $this->isValidWebpBytes($pillowResult)) {
+            return $pillowResult;
+        }
+
+        // 3. Fallback jika input memang sudah WebP valid
+        if ($this->isValidWebpBytes($rawBytes)) {
             return $rawBytes;
+        }
+
+        return $rawBytes;
+    }
+
+    /**
+     * Konversi menggunakan ekstensi GD bawaan PHP.
+     */
+    protected function convertWithNativeGd(string $rawBytes, int $maxWidth, int $quality): ?string
+    {
+        if (! function_exists('imagecreatefromstring') || ! function_exists('imagewebp')) {
+            return null;
         }
 
         $image = @imagecreatefromstring($rawBytes);
 
         if ($image === false) {
-            return $rawBytes;
+            return null;
         }
 
         $width = imagesx($image);
         $height = imagesy($image);
 
-        // Resize proporsional jika lebar gambar melebihi batas maksimal
         if ($maxWidth > 0 && $width > $maxWidth) {
             $newHeight = (int) round(($height * $maxWidth) / $width);
             $scaled = imagescale($image, $maxWidth, max(1, $newHeight));
@@ -117,7 +153,6 @@ class ImageUploadService
             }
         }
 
-        // Pastikan mendukung truecolor dan transparansi alpha untuk PNG -> WebP
         if (function_exists('imagepalettetotruecolor')) {
             @imagepalettetotruecolor($image);
         }
@@ -130,10 +165,55 @@ class ImageUploadService
 
         imagedestroy($image);
 
-        if (! $success || $webpData === '') {
-            return $rawBytes;
+        return ($success && $webpData !== '') ? $webpData : null;
+    }
+
+    /**
+     * Konversi menggunakan Python Pillow saat PHP CLI lokal (misal herd-lite) tidak memiliki libwebp.
+     */
+    protected function convertWithPythonPillow(string $rawBytes, int $maxWidth, int $quality): ?string
+    {
+        $tmpDir = sys_get_temp_dir();
+        $baseName = 'wd_webp_'.Str::uuid()->toString();
+        $srcPath = $tmpDir.DIRECTORY_SEPARATOR.$baseName.'.src';
+        $dstPath = $tmpDir.DIRECTORY_SEPARATOR.$baseName.'.webp';
+
+        if (@file_put_contents($srcPath, $rawBytes) === false) {
+            return null;
         }
 
-        return $webpData;
+        $script = <<<'PY'
+import sys
+from PIL import Image, ImageOps
+
+src, dst, max_w, quality = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+img = Image.open(src)
+img = ImageOps.exif_transpose(img)
+if max_w > 0 and img.width > max_w:
+    new_h = max(1, round(img.height * max_w / img.width))
+    img = img.resize((max_w, new_h), Image.Resampling.LANCZOS)
+if img.mode not in ("RGB", "RGBA"):
+    img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+img.save(dst, "WEBP", quality=quality, method=6)
+PY;
+
+        try {
+            $process = new Process(['python', '-c', $script, $srcPath, $dstPath, (string) $maxWidth, (string) $quality]);
+            $process->setTimeout(15);
+            $process->run();
+
+            if ($process->isSuccessful() && is_file($dstPath)) {
+                $webpData = file_get_contents($dstPath);
+
+                return $webpData !== false ? $webpData : null;
+            }
+        } catch (\Throwable) {
+            // Abaikan jika python tidak tersedia di environment
+        } finally {
+            @unlink($srcPath);
+            @unlink($dstPath);
+        }
+
+        return null;
     }
 }

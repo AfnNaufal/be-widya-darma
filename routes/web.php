@@ -14,8 +14,14 @@ Route::get('/storage/{path}', function (string $path) {
         abort(404);
     }
 
-    return Storage::disk('public')->response($path, null, [
+    $headers = [
         'Cache-Control' => 'public, max-age=31536000',
         'Access-Control-Allow-Origin' => '*',
-    ]);
+    ];
+
+    if (str_ends_with(strtolower($path), '.webp')) {
+        $headers['Content-Type'] = 'image/webp';
+    }
+
+    return Storage::disk('public')->response($path, null, $headers);
 })->where('path', '.*')->withoutMiddleware('web')->name('storage.local');

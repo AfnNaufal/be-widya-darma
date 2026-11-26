@@ -15,6 +15,7 @@ use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\ExtracurricularController;
 use App\Http\Controllers\Api\GalleryController;
 use App\Http\Controllers\Api\NewsController;
+use App\Http\Controllers\Api\PageVisitController;
 use App\Http\Controllers\Api\ProgramController;
 use App\Http\Controllers\Api\SchoolProfileController;
 use App\Http\Controllers\Api\SpmbController;
@@ -53,6 +54,9 @@ Route::prefix('activities')->group(function () {
 });
 
 Route::get('/galleries', [GalleryController::class, 'index']);
+
+// Pencatatan Kunjungan Halaman Publik (untuk Analytics Dashboard Admin)
+Route::post('/visits', [PageVisitController::class, 'store']);
 
 // AI Chatbot (Dilengkapi Rate Limiter 60 request / menit sesuai NFR-04)
 Route::prefix('chat')->middleware('throttle:chatbot')->group(function () {
