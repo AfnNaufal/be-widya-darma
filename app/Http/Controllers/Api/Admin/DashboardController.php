@@ -213,18 +213,18 @@ class DashboardController extends Controller
             DB::raw('COUNT(DISTINCT visitor_hash) as unique_visitors')
         )
             ->groupBy('page_path')
-            ->orderByDesc('views')
-            ->limit(8)
-            ->get();
+            ->get()
+            ->keyBy(fn ($row) => '/'.ltrim((string) $row->page_path, '/'));
 
-        return $rows->map(function ($row) use ($pageLabels) {
-            $normalized = '/'.ltrim((string) $row->page_path, '/');
+        // Setiap fitur tetap dikirim, termasuk ketika belum ada kunjungan (nilai 0).
+        return collect($pageLabels)->map(function (string $label, string $path) use ($rows) {
+            $row = $rows->get($path);
 
             return [
-                'page_path' => $normalized,
-                'label' => $pageLabels[$normalized] ?? $normalized,
-                'views' => (int) $row->views,
-                'unique_visitors' => (int) $row->unique_visitors,
+                'page_path' => $path,
+                'label' => $label,
+                'views' => (int) ($row->views ?? 0),
+                'unique_visitors' => (int) ($row->unique_visitors ?? 0),
             ];
         })->values()->all();
     }
