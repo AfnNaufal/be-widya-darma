@@ -39,7 +39,7 @@ composer install
   ```cmd
   copy .env.example .env
   ```
-
+- **bab ini gak perlu:**
 ### 4. Bikin file database SQLite kosong
 
 - **Kalau pakai PowerShell:**
