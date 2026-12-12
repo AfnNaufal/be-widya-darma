@@ -29,7 +29,7 @@ cd be-widya-darma
 composer install
 ```
 
-### 3. Copy `.env.example` jadi `.env`
+### 3. Copy `.env.example` jadi `.env` (Gak perlu)
 
 - **Kalau pakai PowerShell / Git Bash / Mac / Linux:**
   ```bash
@@ -39,7 +39,7 @@ composer install
   ```cmd
   copy .env.example .env
   ```
-- **bab ini gak perlu:**
+
 ### 4. Bikin file database SQLite kosong
 
 - **Kalau pakai PowerShell:**
