@@ -17,10 +17,12 @@ class PageVisitController extends Controller
         $validated = $request->validate([
             'page_path' => ['required', 'string', 'max:255'],
             'news_id' => ['nullable', 'integer', 'exists:news,news_id'],
+            'visitor_id' => ['nullable', 'string', 'max:100', 'regex:/^[a-zA-Z0-9_-]+$/'],
         ]);
 
         $normalizedPath = '/'.ltrim(trim($validated['page_path']), '/');
-        $rawIdentifier = ($request->ip() ?? 'unknown').'|'.($request->userAgent() ?? 'none');
+        $rawIdentifier = $validated['visitor_id']
+            ?? (($request->ip() ?? 'unknown').'|'.($request->userAgent() ?? 'none'));
         $visitorHash = hash('sha256', $rawIdentifier);
 
         $visit = PageVisit::create([
