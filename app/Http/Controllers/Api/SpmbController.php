@@ -28,6 +28,8 @@ class SpmbController extends Controller
      */
     public function show(Spmb $spmb): JsonResponse
     {
+        abort_unless($spmb->is_active, 404);
+
         return response()->json([
             'success' => true,
             'data' => $spmb,

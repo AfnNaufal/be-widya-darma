@@ -3,9 +3,11 @@
 namespace App\Services;
 
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use RuntimeException;
 use Symfony\Component\Process\Process;
 
 class ImageUploadService
@@ -39,7 +41,9 @@ class ImageUploadService
         $filename = Str::uuid()->toString().'.webp';
         $relativePath = "{$cleanFolder}/{$filename}";
 
-        Storage::disk('public')->put($relativePath, $webpBytes);
+        if (! Storage::disk('public')->put($relativePath, $webpBytes)) {
+            throw new RuntimeException('Gambar belum dapat disimpan.');
+        }
 
         return '/storage/'.$relativePath;
     }
@@ -58,6 +62,39 @@ class ImageUploadService
         if ($relativePath !== '' && Storage::disk('public')->exists($relativePath)) {
             Storage::disk('public')->delete($relativePath);
         }
+    }
+
+    public function deleteStoredImageWhenUnused(?string $path): void
+    {
+        if ($path === null || ! str_starts_with($path, '/storage/')) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($path): void {
+            $references = [
+                'school_profile' => 'logo_url',
+                'programs' => 'image_url',
+                'extracurriculars' => 'image_url',
+                'spmb' => 'brochure_url',
+                'news' => 'image_url',
+                'gallery' => 'image_url',
+                'teachers' => 'image',
+            ];
+
+            foreach ($references as $table => $column) {
+                if (DB::table($table)->where($column, $path)->exists()) {
+                    return;
+                }
+            }
+
+            if (DB::table('site_content')->pluck('value')->contains(
+                fn (string $json) => str_contains($json, $path) || str_contains($json, rawurlencode($path)),
+            )) {
+                return;
+            }
+
+            $this->deleteStoredImage($path);
+        });
     }
 
     /**
@@ -102,7 +139,7 @@ class ImageUploadService
 
     /**
      * Mengonversi dan mengompres byte gambar menjadi format WebP asli yang valid.
-     * Urutan engine: 1) PHP GD native -> 2) Python Pillow (PIL) -> 3) Local PHP GD fallback (Laragon/XAMPP).
+     * Urutan engine: PHP GD, lalu Python Pillow. Gambar WebP yang valid dapat disimpan apa adanya.
      */
     protected function convertBytesToWebp(string $rawBytes, int $maxWidth, int $quality): string
     {
@@ -123,7 +160,7 @@ class ImageUploadService
             return $rawBytes;
         }
 
-        return $rawBytes;
+        throw new InvalidArgumentException('Gambar tidak dapat dibaca atau dikonversi ke WebP.');
     }
 
     /**
@@ -193,7 +230,7 @@ if max_w > 0 and img.width > max_w:
     new_h = max(1, round(img.height * max_w / img.width))
     img = img.resize((max_w, new_h), Image.Resampling.LANCZOS)
 if img.mode not in ("RGB", "RGBA"):
-    img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+    img = img.convert("RGBA" if "A" in img.getbands() or "transparency" in img.info else "RGB")
 img.save(dst, "WEBP", quality=quality, method=6)
 PY;
 

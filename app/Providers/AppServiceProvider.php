@@ -56,26 +56,25 @@ class AppServiceProvider extends ServiceProvider
             $loggedModel::observe(ActivityLogObserver::class);
         }
 
-        // Otomatis hapus file .webp lama di storage saat foto di-update atau data dihapus (agar server tetap ringan)
-        $imageColumns = ['image_url', 'logo_url', 'image', 'brochure_url'];
-        foreach ([SchoolProfile::class, Program::class, Extracurricular::class, Spmb::class, News::class, Gallery::class, Teacher::class] as $mediaModel) {
-            $mediaModel::updating(function (Model $model) use ($imageColumns) {
-                $uploader = app(ImageUploadService::class);
-                foreach ($imageColumns as $col) {
-                    if ($model->isDirty($col)) {
-                        $uploader->deleteStoredImage($model->getOriginal($col));
-                    }
+        $mediaColumns = [
+            SchoolProfile::class => 'logo_url',
+            Program::class => 'image_url',
+            Extracurricular::class => 'image_url',
+            Spmb::class => 'brochure_url',
+            News::class => 'image_url',
+            Gallery::class => 'image_url',
+            Teacher::class => 'image',
+        ];
+
+        foreach ($mediaColumns as $mediaModel => $column) {
+            $mediaModel::updated(function (Model $model) use ($column) {
+                if ($model->wasChanged($column)) {
+                    app(ImageUploadService::class)->deleteStoredImageWhenUnused($model->getRawOriginal($column));
                 }
             });
 
-            $mediaModel::deleting(function (Model $model) use ($imageColumns) {
-                $uploader = app(ImageUploadService::class);
-                foreach ($imageColumns as $col) {
-                    $val = $model->getAttribute($col);
-                    if (is_string($val)) {
-                        $uploader->deleteStoredImage($val);
-                    }
-                }
+            $mediaModel::deleted(function (Model $model) use ($column) {
+                app(ImageUploadService::class)->deleteStoredImageWhenUnused($model->getAttribute($column));
             });
         }
     }

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -21,6 +23,7 @@ class News extends Model
         'category',
         'activity_date',
         'content',
+        'excerpt',
         'image_url',
         'status',
         'crop_config',
@@ -33,6 +36,13 @@ class News extends Model
             'published_at' => 'datetime',
             'crop_config' => 'array',
         ];
+    }
+
+    #[Scope]
+    protected function published(Builder $query): void
+    {
+        $query->whereIn('status', ['Terbit', 'published'])
+            ->where(fn (Builder $dates) => $dates->whereNull('published_at')->orWhere('published_at', '<=', now()));
     }
 
     public function admin(): BelongsTo

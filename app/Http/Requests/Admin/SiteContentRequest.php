@@ -1,0 +1,104 @@
+<?php
+
+namespace App\Http\Requests\Admin;
+
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
+use JsonException;
+use stdClass;
+
+class SiteContentRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user() !== null;
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    public function rules(): array
+    {
+        return ['entries' => ['present', 'array', 'max:300']];
+    }
+
+    /**
+     * Read the JSON values without converting blank strings to null or objects to arrays.
+     *
+     * @return array<string, mixed>
+     */
+    public function entries(): array
+    {
+        $body = $this->getContent();
+
+        if (! $this->isJson() || strlen($body) > 1_000_000) {
+            return [];
+        }
+
+        try {
+            $decoded = json_decode($body, depth: 12, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return [];
+        }
+
+        return ($decoded->entries ?? null) instanceof stdClass ? (array) $decoded->entries : [];
+    }
+
+    /** @return array<int, callable(Validator): void> */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                $entries = $this->entries();
+
+                if ($entries === []) {
+                    $validator->errors()->add('entries', 'Kirim sedikitnya satu isian konten dalam bentuk objek JSON yang valid.');
+
+                    return;
+                }
+
+                foreach ($entries as $key => $value) {
+                    if (! $this->validKey($key) || ! $this->validValue($value)) {
+                        $validator->errors()->add('entries', 'Kode atau nilai isian konten tidak valid. Periksa ukuran dan struktur isian.');
+
+                        return;
+                    }
+                }
+            },
+        ];
+    }
+
+    private function validKey(int|string $key): bool
+    {
+        return is_string($key)
+            && strlen($key) <= 160
+            && preg_match('/^[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*$/iD', $key) === 1
+            && array_intersect(explode('.', strtolower($key)), ['__proto__', 'constructor', 'prototype']) === [];
+    }
+
+    private function validValue(mixed $value): bool
+    {
+        if (is_float($value)) {
+            return is_finite($value);
+        }
+
+        if (is_string($value)) {
+            return mb_strlen($value) <= 25_000;
+        }
+
+        if (is_array($value) || $value instanceof stdClass) {
+            $children = (array) $value;
+            if (count($children) > 300) {
+                return false;
+            }
+
+            foreach ($children as $key => $child) {
+                if (($value instanceof stdClass && ! $this->validKey($key)) || ! $this->validValue($child)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+}

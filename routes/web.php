@@ -1,11 +1,17 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\DocumentController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
 
 Route::get('/', function () {
     return view('welcome');
 });
+
+Route::get('/documents/{document}', [DocumentController::class, 'download'])
+    ->where('document', '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.pdf')
+    ->withoutMiddleware('web')
+    ->name('site-document.download');
 
 // Melayani file gambar hasil kompresi WebP dari storage publik agar langsung tampil di halaman publik
 // meskipun perintah `php artisan storage:link` belum dijalankan di komputer lokal.

@@ -9,6 +9,8 @@ use Illuminate\Http\Request;
 
 class TeacherController extends Controller
 {
+    private const PUBLIC_FIELDS = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio', 'status'];
+
     /**
      * Mengambil daftar direktori guru & staf untuk halaman publik (/guru).
      */
@@ -26,7 +28,7 @@ class TeacherController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $query->get(),
+            'data' => $query->get(self::PUBLIC_FIELDS),
         ]);
     }
 
@@ -37,7 +39,7 @@ class TeacherController extends Controller
     {
         return response()->json([
             'success' => true,
-            'data' => $teacher,
+            'data' => $teacher->only(self::PUBLIC_FIELDS),
         ]);
     }
 }

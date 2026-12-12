@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Gallery;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -15,6 +16,7 @@ class GalleryController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = Gallery::with('news:news_id,title,slug')
+            ->where(fn (Builder $photos) => $photos->whereNull('news_id')->orWhereHas('news', fn (Builder $news) => $news->published()))
             ->orderByRaw('CASE WHEN collage_order IS NULL THEN 1 ELSE 0 END')
             ->orderBy('collage_order')
             ->orderByDesc('created_at');

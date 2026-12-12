@@ -39,12 +39,16 @@ class NewsRequest extends AdminRequest
             'category' => ['nullable', 'string', 'max:100'],
             'activity_date' => ['nullable', 'string', 'max:50'],
             'content' => [$this->requiredOnCreate(), 'string'],
+            'excerpt' => ['nullable', 'string', 'max:300'],
             'image_url' => ['nullable', 'string'],
             'image' => ['nullable'],
             'published_at' => ['nullable', 'date'],
             'status' => ['nullable', 'string', 'in:Terbit,Draf,Dalam tinjauan,published,draft'],
             'crop_config' => ['nullable', 'array'],
             'photos' => ['nullable', 'array'],
+            'photos.*.id' => $ignoreId
+                ? ['sometimes', 'integer', 'distinct', Rule::exists('gallery', 'gallery_id')->where('news_id', $ignoreId)]
+                : ['prohibited'],
             'photos.*.url' => ['required_with:photos', 'string'],
             'photos.*.caption' => ['nullable', 'string', 'max:255'],
             'photos.*.order' => ['nullable', 'integer'],

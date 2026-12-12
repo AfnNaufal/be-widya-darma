@@ -9,7 +9,9 @@ use App\Models\News;
 use App\Services\ImageUploadService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class NewsController extends Controller
 {
@@ -73,11 +75,12 @@ class NewsController extends Controller
             $data['image_url'] = $processedPhotos[0]['image_url'];
         }
 
-        $news = News::create($data);
-
-        if (! empty($processedPhotos)) {
+        $news = DB::transaction(function () use ($data, $processedPhotos) {
+            $news = News::create($data);
             $this->syncNewsGalleries($news, $processedPhotos);
-        }
+
+            return $news;
+        });
 
         return response()->json([
             'success' => true,
@@ -112,24 +115,27 @@ class NewsController extends Controller
             $data['slug'] = $this->generateUniqueSlug($data['title'], $news->news_id);
         }
 
-        if (! array_key_exists('published_at', $data) && isset($data['status'])) {
-            $data['published_at'] = in_array($data['status'], ['Terbit', 'published'], true) ? ($news->published_at ?? now()) : null;
-        }
-
         $processedPhotos = $this->processPhotosArray($photos);
 
-        if (empty($data['image_url']) && ! empty($processedPhotos)) {
-            $data['image_url'] = $processedPhotos[0]['image_url'];
+        if ($photos !== null && empty($data['image_url'])) {
+            $data['image_url'] = $processedPhotos[0]['image_url'] ?? null;
         }
 
-        $news->update($data);
+        $news = DB::transaction(function () use ($news, $data, $photos, $processedPhotos) {
+            $news = News::query()->lockForUpdate()->findOrFail($news->getKey());
 
-        if ($photos !== null) {
-            foreach ($news->galleries as $oldGallery) {
-                $oldGallery->delete();
+            if (! array_key_exists('published_at', $data) && isset($data['status'])) {
+                $data['published_at'] = in_array($data['status'], ['Terbit', 'published'], true) ? ($news->published_at ?? now()) : null;
             }
-            $this->syncNewsGalleries($news, $processedPhotos);
-        }
+
+            $news->update($data);
+
+            if ($photos !== null) {
+                $this->syncNewsGalleries($news, $processedPhotos);
+            }
+
+            return $news;
+        });
 
         return response()->json([
             'success' => true,
@@ -143,11 +149,15 @@ class NewsController extends Controller
      */
     public function destroy(News $news): JsonResponse
     {
-        foreach ($news->galleries as $gallery) {
-            $gallery->delete();
-        }
+        DB::transaction(function () use ($news) {
+            $news = News::query()->lockForUpdate()->findOrFail($news->getKey());
 
-        $news->delete();
+            foreach ($news->galleries as $gallery) {
+                $gallery->delete();
+            }
+
+            $news->delete();
+        });
 
         return response()->json([
             'success' => true,
@@ -180,7 +190,7 @@ class NewsController extends Controller
      * Mengonversi setiap foto di array photos menjadi .webp.
      *
      * @param  array<int, array<string, mixed>>|null  $photos
-     * @return array<int, array{image_url: string, caption: ?string, sort_order: int, is_cover: bool}>
+     * @return array<int, array{id: int|null, image_url: string, caption: ?string, sort_order: int, is_cover: bool}>
      */
     protected function processPhotosArray(?array $photos): array
     {
@@ -197,6 +207,7 @@ class NewsController extends Controller
             $webpPath = $this->imageUploadService->uploadAndConvertToWebp($rawUrl, 'gallery');
             if ($webpPath) {
                 $result[] = [
+                    'id' => isset($photo['id']) ? (int) $photo['id'] : null,
                     'image_url' => $webpPath,
                     'caption' => $photo['caption'] ?? null,
                     'sort_order' => (int) ($photo['order'] ?? ($index + 1)),
@@ -211,24 +222,50 @@ class NewsController extends Controller
     /**
      * Menyimpan foto-foto berita ke tabel gallery.
      *
-     * @param  array<int, array{image_url: string, caption: ?string, sort_order: int, is_cover: bool}>  $processedPhotos
+     * @param  array<int, array{id: int|null, image_url: string, caption: ?string, sort_order: int, is_cover: bool}>  $processedPhotos
      */
     protected function syncNewsGalleries(News $news, array $processedPhotos): void
     {
-        $nextCollageOrder = ((int) Gallery::max('collage_order')) + 1;
+        $existing = $news->galleries()->get()->keyBy('gallery_id');
+        $reserved = array_column($processedPhotos, 'id');
+        $nextCollageOrder = null;
 
         foreach ($processedPhotos as $photo) {
-            Gallery::create([
-                'admin_id' => $news->admin_id,
-                'news_id' => $news->news_id,
+            $gallery = $photo['id'] !== null
+                ? $existing->get($photo['id'])
+                : $existing->first(fn (Gallery $record) => $record->image_url === $photo['image_url']
+                    && ! in_array($record->getKey(), $reserved, true));
+
+            if ($photo['id'] !== null && $gallery === null) {
+                throw ValidationException::withMessages(['photos' => 'Daftar foto telah berubah. Muat ulang publikasi sebelum menyimpan.']);
+            }
+
+            $attributes = [
                 'title' => $photo['caption'] ?: $news->title,
                 'image_url' => $photo['image_url'],
                 'caption' => $photo['caption'],
                 'sort_order' => $photo['sort_order'],
-                'collage_order' => $nextCollageOrder++,
                 'is_cover' => $photo['is_cover'],
+            ];
+
+            if ($gallery !== null) {
+                $gallery->update($attributes);
+                $existing->forget($gallery->getKey());
+
+                continue;
+            }
+
+            $nextCollageOrder ??= ((int) Gallery::max('collage_order')) + 1;
+            $news->galleries()->create([
+                ...$attributes,
+                'admin_id' => $news->admin_id,
+                'collage_order' => $nextCollageOrder++,
                 'created_at' => now(),
             ]);
+        }
+
+        foreach ($existing as $gallery) {
+            $gallery->delete();
         }
     }
 }

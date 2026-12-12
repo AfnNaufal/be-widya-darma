@@ -13,24 +13,28 @@ use App\Models\PageVisit;
 use App\Models\Program;
 use App\Models\Spmb;
 use App\Models\Teacher;
+use App\Services\SiteContentService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
+    public function __construct(private readonly SiteContentService $siteContent) {}
+
     /**
      * Ringkasan status konten website sekolah + statistik trafik harian, per halaman, dan bulanan (SRS FR-21).
      */
     public function stats(): JsonResponse
     {
-        $activeSpmb = Spmb::where('is_active', true)->orderByDesc('start_date')->first();
+        $totalNews = News::count();
+        $publishedNews = News::published()->count();
 
         $contentSummary = [
             'news' => [
-                'total' => News::count(),
-                'published' => News::whereNotNull('published_at')->where('published_at', '<=', now())->count(),
-                'draft' => News::whereNull('published_at')->orWhere('published_at', '>', now())->count(),
+                'total' => $totalNews,
+                'published' => $publishedNews,
+                'draft' => $totalNews - $publishedNews,
             ],
             'programs' => [
                 'total' => Program::count(),
@@ -48,10 +52,7 @@ class DashboardController extends Controller
                 'total' => KnowledgeBase::count(),
                 'active' => KnowledgeBase::where('is_active', true)->count(),
             ],
-            'spmb' => [
-                'is_active' => (bool) $activeSpmb,
-                'active_academic_year' => $activeSpmb?->academic_year,
-            ],
+            'spmb' => $this->spmbStats(),
             'website_traffic' => [
                 'total_page_views' => PageVisit::count(),
                 'unique_visitors' => PageVisit::distinct('visitor_hash')->count('visitor_hash'),
@@ -65,6 +66,32 @@ class DashboardController extends Controller
             'success' => true,
             'data' => $contentSummary,
         ]);
+    }
+
+    /** @return array{is_active: bool, active_academic_year: ?string, status_label: ?string, wave: ?string} */
+    private function spmbStats(): array
+    {
+        $activeSpmb = Spmb::where('is_active', true)->orderByDesc('start_date')->first();
+        $period = $this->siteContent->get([
+            SiteContentService::SPMB_YEAR,
+            SiteContentService::SPMB_STATUS,
+            SiteContentService::SPMB_WAVE,
+        ]);
+
+        $status = $period[SiteContentService::SPMB_STATUS] ?? null;
+        $year = $period[SiteContentService::SPMB_YEAR] ?? null;
+        $wave = $period[SiteContentService::SPMB_WAVE] ?? null;
+        $open = is_string($status) ? in_array(mb_strtolower(trim($status, " \t\r\n.!")), [
+            'aktif', 'buka', 'dibuka', 'sedang dibuka', 'pendaftaran dibuka',
+            'pendaftaran sedang dibuka', 'sedang berjalan', 'open',
+        ], true) : $activeSpmb !== null;
+
+        return [
+            'is_active' => $open,
+            'active_academic_year' => is_string($year) ? $year : $activeSpmb?->academic_year,
+            'status_label' => is_string($status) ? $status : $activeSpmb?->status_label,
+            'wave' => is_string($wave) ? $wave : null,
+        ];
     }
 
     /**

@@ -22,13 +22,7 @@ class NewsController extends Controller
     {
         $query = News::with(['galleries' => fn ($q) => $q->orderBy('sort_order')])
             ->withCount('visits')
-            ->where(function ($q) {
-                $q->where('status', 'Terbit')
-                    ->orWhere(function ($sub) {
-                        $sub->whereNotNull('published_at')
-                            ->where('published_at', '<=', now());
-                    });
-            });
+            ->published();
 
         if ($request->filled('category') && strtolower((string) $request->query('category')) !== 'semua') {
             $query->where('category', $request->string('category'));
@@ -51,6 +45,7 @@ class NewsController extends Controller
     {
         $news = News::with(['galleries' => fn ($q) => $q->orderBy('sort_order')])
             ->withCount('visits')
+            ->published()
             ->where('slug', $slug)
             ->firstOrFail();
 

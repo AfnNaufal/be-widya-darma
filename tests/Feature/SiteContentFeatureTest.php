@@ -1,0 +1,269 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Admin;
+use App\Models\KnowledgeBase;
+use App\Models\News;
+use App\Models\Teacher;
+use App\Services\ChatbotService;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class SiteContentFeatureTest extends TestCase
+{
+    use LazilyRefreshDatabase {
+        refreshDatabase as private prepareTestDatabase;
+    }
+
+    public function refreshDatabase(): void
+    {
+        // The default PHPUnit configuration points to an existing school database.
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.url' => null,
+            'database.connections.sqlite.database' => ':memory:',
+        ]);
+
+        $this->prepareTestDatabase();
+    }
+
+    public function test_public_read_has_empty_object_before_any_content_is_saved(): void
+    {
+        $response = $this->getJson('/api/site-content');
+
+        $response->assertOk()->assertContent('{"success":true,"data":{}}');
+    }
+
+    public function test_content_and_document_admin_routes_require_authentication(): void
+    {
+        $this->getJson('/api/admin/site-content')->assertUnauthorized();
+        $this->putJson('/api/admin/site-content', ['entries' => ['home.title' => 'Baru']])->assertUnauthorized();
+        $this->postJson('/api/admin/documents')->assertUnauthorized();
+    }
+
+    public function test_editing_and_resetting_an_entry_preserves_other_content_and_json_types(): void
+    {
+        $this->authenticateAdmin();
+        $contacts = [['label' => 'Email', 'active' => false], ['label' => 'WhatsApp', 'active' => true]];
+
+        $this->putJson('/api/admin/site-content', [
+            'entries' => ['home.title' => 'Selamat datang', 'footer.links' => $contacts, 'home.description' => ''],
+        ])->assertOk();
+        $this->putJson('/api/admin/site-content', ['entries' => ['home.title' => null]])->assertOk();
+
+        $response = $this->getJson('/api/site-content');
+        $response->assertOk()->assertExactJson([
+            'success' => true,
+            'data' => ['footer.links' => $contacts, 'home.description' => ''],
+        ]);
+        $this->assertDatabaseMissing('site_content', ['key' => 'home.title']);
+    }
+
+    public function test_invalid_content_map_is_rejected_without_saving_a_partial_update(): void
+    {
+        $this->authenticateAdmin();
+
+        $response = $this->putJson('/api/admin/site-content', [
+            'entries' => ['home.title' => 'Tidak tersimpan', 'bad key' => 'Nilai'],
+        ]);
+
+        $response->assertUnprocessable()->assertJsonValidationErrors('entries');
+        $this->assertDatabaseMissing('site_content', ['key' => 'home.title']);
+    }
+
+    public function test_dashboard_spmb_summary_uses_the_edited_period_before_legacy_data(): void
+    {
+        $admin = $this->authenticateAdmin();
+        $admin->spmb()->create([
+            'academic_year' => '2026/2027',
+            'start_date' => '2026-07-01',
+            'end_date' => '2027-07-01',
+            'is_active' => true,
+        ]);
+
+        $this->getJson('/api/admin/dashboard/stats')->assertOk()
+            ->assertJsonPath('data.spmb.is_active', true)
+            ->assertJsonPath('data.spmb.active_academic_year', '2026/2027');
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.period.year' => '2027/2028',
+            'spmb.period.status' => 'Segera dibuka',
+            'spmb.period.wave' => 'Gelombang 2',
+        ]])->assertOk();
+
+        $response = $this->getJson('/api/admin/dashboard/stats');
+
+        $response->assertOk()
+            ->assertJsonPath('data.spmb.is_active', false)
+            ->assertJsonPath('data.spmb.active_academic_year', '2027/2028')
+            ->assertJsonPath('data.spmb.status_label', 'Segera dibuka')
+            ->assertJsonPath('data.spmb.wave', 'Gelombang 2');
+        $this->getJson('/api/spmb')->assertOk()->assertJsonPath('data.0.academic_year', '2026/2027');
+    }
+
+    public function test_edited_website_facts_only_supplement_the_matching_knowledge_topic(): void
+    {
+        $this->authenticateAdmin();
+        $chatbot = app(ChatbotService::class);
+        $admissions = new KnowledgeBase(['category' => 'spmb', 'title' => 'Jadwal', 'content' => 'Lihat jadwal sekolah.']);
+        $original = "Kategori: spmb\nTopik: Jadwal\nInformasi Resmi:\nLihat jadwal sekolah.";
+        $this->assertSame($original, $chatbot->buildContext($admissions));
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.period.year' => '2027/2028',
+            'contact.email' => 'sekolah@example.test',
+            'home.title' => 'Teks halaman depan',
+        ]])->assertOk();
+
+        $context = $chatbot->buildContext($admissions);
+
+        $this->assertStringStartsWith($original, $context);
+        $this->assertStringContainsString('"Tahun ajaran SPMB":"2027/2028"', $context);
+        $this->assertStringNotContainsString('sekolah@example.test', $context);
+        $this->assertStringNotContainsString('Teks halaman depan', $context);
+    }
+
+    public function test_admin_can_upload_and_visitors_can_download_a_pdf(): void
+    {
+        $this->authenticateAdmin();
+        $disk = Storage::fake('local');
+        $pdf = UploadedFile::fake()->createWithContent('pendaftaran.pdf', "%PDF-1.4\n%%EOF\n");
+
+        $response = $this->post('/api/admin/documents', ['file' => $pdf], ['Accept' => 'application/json']);
+
+        $response->assertCreated()->assertJsonPath('data.name', 'pendaftaran.pdf');
+        $path = $response->json('data.path');
+        $disk->assertExists('site-documents/'.basename($path));
+        $this->get($path)->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertDownload('dokumen-sekolah.pdf');
+    }
+
+    public function test_document_upload_checks_content_type(): void
+    {
+        $this->authenticateAdmin();
+        $path = tempnam(sys_get_temp_dir(), 'site-document-');
+        file_put_contents($path, 'Isi teks biasa.');
+        $file = new UploadedFile($path, 'bukan-dokumen.pdf', test: true);
+
+        try {
+            $response = $this->post('/api/admin/documents', ['file' => $file], ['Accept' => 'application/json']);
+        } finally {
+            unlink($path);
+        }
+
+        $response->assertUnprocessable()->assertJsonValidationErrors('file');
+    }
+
+    public function test_upload_rejects_an_unreadable_base64_image(): void
+    {
+        $this->authenticateAdmin();
+        $disk = Storage::fake('public');
+
+        $response = $this->postJson('/api/admin/upload', [
+            'folder' => 'content',
+            'image' => 'data:image/png;base64,'.base64_encode('bukan gambar'),
+        ]);
+
+        $response->assertUnprocessable();
+        $this->assertSame([], $disk->allFiles());
+    }
+
+    public function test_public_teacher_list_and_detail_expose_only_profile_fields(): void
+    {
+        $teacher = Teacher::create([
+            'name' => 'Guru Publik',
+            'email' => 'pengajar@example.test',
+            'nip' => '20001234',
+            'phone' => '081234567890',
+            'address' => 'Alamat pribadi',
+        ]);
+        $expectedFields = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio', 'status'];
+
+        $list = $this->getJson('/api/teachers')->assertOk()->json('data.0');
+        $detail = $this->getJson('/api/teachers/'.$teacher->getKey())->assertOk()->json('data');
+
+        $this->assertEqualsCanonicalizing($expectedFields, array_keys($list));
+        $this->assertEqualsCanonicalizing($expectedFields, array_keys($detail));
+    }
+
+    public function test_draft_future_and_inactive_records_are_excluded_from_public_detail(): void
+    {
+        $this->freezeTime();
+        $admin = $this->authenticateAdmin();
+        $rows = [
+            ['title' => 'Draf', 'slug' => 'artikel-draf', 'status' => 'Draf', 'published_at' => now()->subDay()],
+            ['title' => 'Terjadwal', 'slug' => 'belum-terbit', 'status' => 'Terbit', 'published_at' => now()->addDay()],
+            ['title' => 'Publik', 'slug' => 'sudah-terbit', 'status' => 'published', 'published_at' => now()->subDay()],
+        ];
+        foreach ($rows as $row) {
+            $admin->news()->create([...$row, 'content' => 'Isi berita']);
+        }
+        $spmb = $admin->spmb()->create([
+            'academic_year' => '2026/2027',
+            'start_date' => now()->toDateString(),
+            'end_date' => now()->addMonth()->toDateString(),
+            'is_active' => false,
+        ]);
+
+        $this->getJson('/api/news')->assertOk()->assertJsonPath('data.total', 1);
+        $this->getJson('/api/news/artikel-draf')->assertNotFound();
+        $this->getJson('/api/news/belum-terbit')->assertNotFound();
+        $this->getJson('/api/news/sudah-terbit')->assertOk();
+        $this->getJson('/api/spmb/'.$spmb->getKey())->assertNotFound();
+    }
+
+    public function test_news_saves_text_and_photo_changes_without_resetting_existing_photo_identity(): void
+    {
+        $admin = $this->authenticateAdmin();
+        $disk = Storage::fake('public');
+        $disk->put('gallery/awal.webp', 'foto awal');
+        $disk->put('gallery/sampul-baru.webp', 'foto baru');
+        $news = $admin->news()->create([
+            'title' => 'Awal', 'slug' => 'berita', 'content' => 'Isi berita', 'image_url' => '/storage/gallery/awal.webp',
+        ]);
+        $first = $news->galleries()->create([
+            'admin_id' => $admin->getKey(), 'title' => 'Pertama', 'image_url' => '/storage/gallery/awal.webp',
+            'collage_order' => 4, 'sort_order' => 1, 'is_cover' => true, 'created_at' => now(),
+        ]);
+        $cover = $news->galleries()->create([
+            'admin_id' => $admin->getKey(), 'title' => 'Kedua', 'image_url' => '/storage/gallery/sampul-baru.webp',
+            'collage_order' => 19, 'sort_order' => 2, 'created_at' => now(),
+        ]);
+        $url = '/api/admin/news/'.$news->getKey();
+
+        $this->putJson($url, ['title' => 'Judul baru', 'excerpt' => 'Ringkasan'])
+            ->assertOk()->assertJsonPath('data.galleries.0.gallery_id', $first->getKey());
+        $response = $this->putJson($url, [
+            'photos' => [
+                ['id' => $cover->getKey(), 'url' => $cover->image_url, 'caption' => 'Sampul baru', 'order' => 1],
+                ['id' => $first->getKey(), 'url' => $first->image_url, 'caption' => 'Foto kedua', 'order' => 2],
+            ],
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('data.excerpt', 'Ringkasan')
+            ->assertJsonPath('data.image_url', $cover->image_url)
+            ->assertJsonPath('data.galleries.0.gallery_id', $cover->getKey())
+            ->assertJsonPath('data.galleries.0.collage_order', 19)
+            ->assertJsonPath('data.galleries.1.gallery_id', $first->getKey())
+            ->assertJsonPath('data.galleries.1.collage_order', 4);
+        $this->assertSame('Judul baru', News::findOrFail($news->getKey())->title);
+        $disk->assertExists('gallery/awal.webp');
+    }
+
+    private function authenticateAdmin(): Admin
+    {
+        $token = Str::random(64);
+        $admin = Admin::create([
+            'name' => 'Editor Situs',
+            'email' => 'editor@example.test',
+            'password' => Str::random(36),
+            'api_token' => hash('sha256', $token),
+            'api_token_expires_at' => now()->addHour(),
+        ]);
+        $this->withToken($token);
+
+        return $admin;
+    }
+}
