@@ -2,7 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\Admin;
 use App\Models\ChatSession;
+use App\Models\News;
+use App\Models\Program;
 use App\Services\ChatbotService;
 use App\Services\GeminiService;
 use Mockery\MockInterface;
@@ -244,6 +247,75 @@ class ChatbotFeatureTest extends TestCase
         $this->assertStringNotContainsString('</user_input>', $sanitized);
         $this->assertStringNotContainsString('<context>', $sanitized);
         $this->assertStringNotContainsString('</context>', $sanitized);
+    }
+
+    public function test_chatbot_reads_from_website_content_when_not_in_knowledge_base(): void
+    {
+        $admin = Admin::first();
+        $this->assertNotNull($admin);
+
+        $program = Program::create([
+            'admin_id' => $admin->admin_id,
+            'title' => '[TEST] Kelas Tahfidz & Bahasa Asing',
+            'description' => 'Program unggulan pembinaan tahfidz dan penguasaan bahasa Inggris/Jepang.',
+        ]);
+
+        $news = News::create([
+            'admin_id' => $admin->admin_id,
+            'title' => '[TEST] Juara 1 Olimpiade Sains Nasional 2026',
+            'slug' => 'test-juara-osn-2026-'.uniqid(),
+            'content' => 'Siswa SMA Widya Darma meraih medali emas bidang Fisika pada OSN 2026.',
+            'published_at' => now()->subDay(),
+        ]);
+
+        try {
+            $this->mock(GeminiService::class, function (MockInterface $mock) {
+                $mock->shouldReceive('generateAnswer')
+                    ->twice()
+                    ->withArgs(function (string $question, string $context) {
+                        return str_contains($context, '[SUMBER 2: KONTEN WEBSITE PROFIL SEKOLAH]');
+                    })
+                    ->andReturn([
+                        'success' => true,
+                        'text' => 'Berikut informasi resmi dari konten website SMA Widya Darma.',
+                        'tokens_used' => 60,
+                        'error' => null,
+                    ]);
+            });
+
+            $programResponse = $this->postJson('/api/chat/send', [
+                'visitor_token' => $this->visitorToken,
+                'message' => 'Apa saja program unggulan di SMA Widya Darma?',
+            ]);
+
+            $programResponse->assertStatus(200)
+                ->assertJson([
+                    'success' => true,
+                    'data' => [
+                        'topic' => 'program',
+                        'is_answered' => true,
+                        'kb_id' => null,
+                    ],
+                ]);
+
+            $newsResponse = $this->postJson('/api/chat/send', [
+                'visitor_token' => $this->visitorToken,
+                'message' => 'Ada berita terbaru apa di sekolah?',
+            ]);
+
+            $newsResponse->assertStatus(200)
+                ->assertJson([
+                    'success' => true,
+                    'data' => [
+                        'topic' => 'berita',
+                        'is_answered' => true,
+                        'kb_id' => null,
+                    ],
+                ]);
+        } finally {
+            $program->delete();
+            $news->delete();
+        }
     }
 
     public function test_live_gemini_call_when_api_key_is_present(): void
