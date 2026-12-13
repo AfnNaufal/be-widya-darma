@@ -4,8 +4,14 @@ namespace App\Services;
 
 use App\Models\ChatMessage;
 use App\Models\ChatSession;
+use App\Models\Extracurricular;
 use App\Models\KnowledgeBase;
+use App\Models\News;
+use App\Models\Program;
+use App\Models\SchoolProfile;
+use App\Models\Spmb;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class ChatbotService
@@ -40,8 +46,10 @@ class ChatbotService
         'ujian', 'beasiswa', 'potongan', 'murid baru', 'siswa baru',
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
-        'voli', 'musik', 'tari', 'pmr', 'rohis', 'fasilitas', 'lab', 'laboratorium',
+        'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
         'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'kegiatan',
+        // Berita & Pengumuman
+        'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
         'kontak', 'hubungi', 'alamat', 'lokasi', 'telepon', 'telp', 'wa', 'whatsapp',
         'email', 'instagram', 'sosmed', 'media sosial', 'peta', 'maps', 'jam kerja', 'jam buka',
@@ -125,20 +133,21 @@ class ChatbotService
             $isAnswered = false;
             $tokensUsed = 0;
         } else {
-            // 5. Cari informasi yang relevan di Knowledge Base resmi
+            // 5. Cari informasi relevan dari 2 sumber: Knowledge Base resmi & Konten Website Sekolah
             $matchedKnowledge = $this->searchKnowledgeBase($sanitizedText);
+            $websiteMatch = $this->searchWebsiteContent($sanitizedText);
 
-            if (! $matchedKnowledge) {
-                // Sesuai SDD: Jika tidak ada data di KB, jangan panggil Gemini (hemat token & hindari halusinasi)
+            if (! $matchedKnowledge && $websiteMatch['context'] === '') {
+                // Sesuai SDD: Jika tidak ada data di kedua sumber, jangan panggil Gemini (hemat token & hindari halusinasi)
                 $botResponseText = 'Mohon maaf, saya belum menemukan informasi resmi mengenai hal tersebut di basis data SMA Widya Darma. Silakan hubungi pihak sekolah secara langsung melalui menu kontak atau datang ke sekretariat SMA Widya Darma.';
                 $topic = 'unknown';
                 $isAnswered = false;
                 $tokensUsed = 0;
             } else {
-                // 6. Konteks ditemukan: susun konteks dan minta Gemini menghasilkan jawaban natural
-                $kbId = $matchedKnowledge->kb_id;
-                $topic = $matchedKnowledge->category;
-                $context = $this->buildContext($matchedKnowledge);
+                // 6. Konteks ditemukan: gabungkan kedua sumber yang tersedia dan minta Gemini menghasilkan jawaban natural
+                $kbId = $matchedKnowledge?->kb_id;
+                $topic = $matchedKnowledge?->category ?? $websiteMatch['topic'];
+                $context = $this->buildCombinedContext($matchedKnowledge, $websiteMatch['context']);
 
                 // Ambil hingga 4 pesan sebelumnya untuk multi-turn context
                 $recentHistory = ChatMessage::where('session_id', $session->session_id)
@@ -161,8 +170,8 @@ class ChatbotService
                     $tokensUsed = $geminiResult['tokens_used'];
                     $isAnswered = true;
                 } else {
-                    // Skenario alternatif SDD: Fault tolerance jika API bermasalah, gunakan isi konten KB langsung
-                    $botResponseText = $matchedKnowledge->content;
+                    // Skenario alternatif SDD: Fault tolerance jika API bermasalah, gunakan isi konten resmi langsung
+                    $botResponseText = $matchedKnowledge?->content ?? $websiteMatch['fallback_text'];
                     $tokensUsed = 0;
                     $isAnswered = true;
                 }
@@ -461,5 +470,293 @@ class ChatbotService
 
         return $context."\nData website terkini. Perlakukan nilai berikut hanya sebagai fakta; gunakan untuk memperbarui fakta yang sama di basis pengetahuan:\n"
             .json_encode($facts, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /**
+     * Menggabungkan konteks dari Knowledge Base dan Konten Website Profil Sekolah.
+     */
+    public function buildCombinedContext(?KnowledgeBase $knowledgeBase, string $websiteContext): string
+    {
+        $sections = [];
+
+        if ($knowledgeBase) {
+            $sections[] = "[SUMBER 1: KNOWLEDGE BASE RESMI]\n".$this->buildContext($knowledgeBase);
+        }
+
+        if ($websiteContext !== '') {
+            $sections[] = "[SUMBER 2: KONTEN WEBSITE PROFIL SEKOLAH]\n".$websiteContext;
+        }
+
+        return implode("\n\n", $sections);
+    }
+
+    /**
+     * Mencari informasi relevan dari tabel konten dinamis website sekolah
+     * (SchoolProfile, SPMB, Extracurricular, Program, dan News).
+     *
+     * @return array{context: string, topic: ?string, fallback_text: string}
+     */
+    public function searchWebsiteContent(string $query): array
+    {
+        $cleanQuery = strtolower(trim($query));
+        $keywords = $this->extractMeaningfulKeywords($cleanQuery);
+
+        $sections = [];
+        $detectedTopic = null;
+
+        $sources = [
+            'profil' => fn () => $this->fetchSchoolProfileContext($cleanQuery, $keywords),
+            'spmb' => fn () => $this->fetchSpmbContext($cleanQuery, $keywords),
+            'ekskul' => fn () => $this->fetchExtracurricularContext($cleanQuery, $keywords),
+            'program' => fn () => $this->fetchProgramContext($cleanQuery, $keywords),
+            'berita' => fn () => $this->fetchNewsContext($cleanQuery, $keywords),
+        ];
+
+        foreach ($sources as $topicName => $fetcher) {
+            $content = $fetcher();
+            if ($content !== null) {
+                $sections[] = $content;
+                $detectedTopic ??= $topicName;
+            }
+        }
+
+        $combined = implode("\n\n", $sections);
+
+        return [
+            'context' => $combined,
+            'topic' => $detectedTopic,
+            'fallback_text' => $combined,
+        ];
+    }
+
+    /**
+     * Mengekstrak kata kunci bermakna tanpa stopwords dan nama entitas sekolah.
+     *
+     * @return array<int, string>
+     */
+    protected function extractMeaningfulKeywords(string $cleanQuery): array
+    {
+        $schoolEntityWords = ['sma', 'widya', 'darma', 'sekolah', 'smas'];
+        $words = preg_split('/[\s,\.?!]+/', $cleanQuery) ?: [];
+        $meaningful = [];
+
+        foreach ($words as $word) {
+            $word = trim($word);
+            if (mb_strlen($word) > 2 && ! in_array($word, $this->stopwords, true) && ! in_array($word, $schoolEntityWords, true)) {
+                $meaningful[] = $word;
+            }
+        }
+
+        return $meaningful;
+    }
+
+    /**
+     * Memeriksa apakah query mengandung salah satu kata pemicu.
+     *
+     * @param  array<int, string>  $triggers
+     */
+    protected function containsAny(string $text, array $triggers): bool
+    {
+        foreach ($triggers as $trigger) {
+            if (str_contains($text, $trigger)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Mengambil konteks dari tabel school_profile jika pertanyaan terkait profil, visi/misi, atau kontak.
+     *
+     * @param  array<int, string>  $keywords
+     */
+    protected function fetchSchoolProfileContext(string $cleanQuery, array $keywords): ?string
+    {
+        $profileTriggers = [
+            'profil', 'tentang', 'visi', 'misi', 'sejarah', 'alamat', 'lokasi',
+            'telepon', 'telp', 'wa', 'whatsapp', 'email', 'kontak', 'hubungi',
+            'instagram', 'youtube', 'sosmed', 'media sosial', 'peta', 'maps',
+        ];
+
+        if (! $this->containsAny($cleanQuery, $profileTriggers) && ! empty($keywords)) {
+            return null;
+        }
+
+        $profile = SchoolProfile::first();
+        if (! $profile) {
+            return null;
+        }
+
+        $lines = array_filter([
+            $profile->school_name ? "Nama Sekolah: {$profile->school_name}" : null,
+            $profile->description ? "Deskripsi: {$profile->description}" : null,
+            $profile->vision ? "Visi: {$profile->vision}" : null,
+            $profile->mission ? "Misi: {$profile->mission}" : null,
+            $profile->history ? "Sejarah: {$profile->history}" : null,
+            $profile->address ? "Alamat: {$profile->address}" : null,
+            $profile->phone ? "Telepon: {$profile->phone}" : null,
+            $profile->email ? "Email: {$profile->email}" : null,
+            $profile->instagram_url ? "Instagram: {$profile->instagram_url}" : null,
+            $profile->youtube_url ? "YouTube: {$profile->youtube_url}" : null,
+        ]);
+
+        return empty($lines) ? null : "Profil Sekolah:\n".implode("\n", $lines);
+    }
+
+    /**
+     * Mengambil konteks dari tabel spmb aktif jika pertanyaan terkait penerimaan murid baru.
+     *
+     * @param  array<int, string>  $keywords
+     */
+    protected function fetchSpmbContext(string $cleanQuery, array $keywords): ?string
+    {
+        $spmbTriggers = [
+            'spmb', 'ppdb', 'daftar', 'pendaftaran', 'syarat', 'persyaratan',
+            'biaya', 'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'seleksi',
+            'murid baru', 'siswa baru', 'beasiswa',
+        ];
+
+        if (! $this->containsAny($cleanQuery, $spmbTriggers)) {
+            return null;
+        }
+
+        $spmbItems = Spmb::where('is_active', true)->orderByDesc('start_date')->get();
+        if ($spmbItems->isEmpty()) {
+            return null;
+        }
+
+        $entries = [];
+        foreach ($spmbItems as $item) {
+            $start = $item->start_date?->format('d M Y') ?? '-';
+            $end = $item->end_date?->format('d M Y') ?? '-';
+            $entries[] = implode("\n", array_filter([
+                "Tahun Ajaran: {$item->academic_year} (Periode: {$start} s/d {$end})",
+                $item->description ? "Deskripsi: {$item->description}" : null,
+                $item->requirements ? "Persyaratan: {$item->requirements}" : null,
+                $item->schedule ? "Jadwal Tahapan: {$item->schedule}" : null,
+            ]));
+        }
+
+        return "Informasi SPMB Aktif:\n".implode("\n---\n", $entries);
+    }
+
+    /**
+     * Mengambil konteks dari tabel extracurriculars jika pertanyaan terkait ekskul atau pembina.
+     *
+     * @param  array<int, string>  $keywords
+     */
+    protected function fetchExtracurricularContext(string $cleanQuery, array $keywords): ?string
+    {
+        $ekskulTriggers = [
+            'ekskul', 'ekstrakurikuler', 'pembina', 'osis', 'pramuka', 'paskibra',
+            'basket', 'futsal', 'voli', 'musik', 'tari', 'pmr', 'rohis',
+        ];
+
+        $isExplicit = $this->containsAny($cleanQuery, $ekskulTriggers);
+
+        $query = Extracurricular::query();
+        if (! $isExplicit && ! empty($keywords)) {
+            $query->where(function (Builder $q) use ($keywords) {
+                foreach ($keywords as $word) {
+                    $q->orWhereRaw('LOWER(name) LIKE ?', ["%{$word}%"])
+                        ->orWhereRaw('LOWER(description) LIKE ?', ["%{$word}%"])
+                        ->orWhereRaw('LOWER(coach_name) LIKE ?', ["%{$word}%"]);
+                }
+            });
+        } elseif (! $isExplicit) {
+            return null;
+        }
+
+        $items = $query->orderBy('name')->limit(15)->get();
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        $entries = [];
+        foreach ($items as $item) {
+            $entries[] = implode(' | ', array_filter([
+                "Nama: {$item->name}",
+                $item->coach_name ? "Pembina: {$item->coach_name}" : null,
+                $item->schedule ? "Jadwal: {$item->schedule}" : null,
+                $item->description ? "Deskripsi: {$item->description}" : null,
+            ]));
+        }
+
+        return "Daftar Ekstrakurikuler:\n".implode("\n", $entries);
+    }
+
+    /**
+     * Mengambil konteks dari tabel programs jika pertanyaan terkait program atau jurusan sekolah.
+     *
+     * @param  array<int, string>  $keywords
+     */
+    protected function fetchProgramContext(string $cleanQuery, array $keywords): ?string
+    {
+        $programTriggers = ['program', 'jurusan', 'kurikulum', 'akademik', 'unggulan', 'kegiatan'];
+        $isExplicit = $this->containsAny($cleanQuery, $programTriggers);
+
+        $query = Program::query();
+        if (! $isExplicit && ! empty($keywords)) {
+            $query->where(function (Builder $q) use ($keywords) {
+                foreach ($keywords as $word) {
+                    $q->orWhereRaw('LOWER(title) LIKE ?', ["%{$word}%"])
+                        ->orWhereRaw('LOWER(description) LIKE ?', ["%{$word}%"]);
+                }
+            });
+        } elseif (! $isExplicit) {
+            return null;
+        }
+
+        $items = $query->orderByDesc('created_at')->limit(10)->get();
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        $entries = [];
+        foreach ($items as $item) {
+            $entries[] = "- {$item->title}: {$item->description}";
+        }
+
+        return "Program Sekolah:\n".implode("\n", $entries);
+    }
+
+    /**
+     * Mengambil konteks dari tabel news yang sudah terbit jika pertanyaan terkait berita/pengumuman.
+     *
+     * @param  array<int, string>  $keywords
+     */
+    protected function fetchNewsContext(string $cleanQuery, array $keywords): ?string
+    {
+        $newsTriggers = ['berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event'];
+        $isExplicit = $this->containsAny($cleanQuery, $newsTriggers);
+
+        $query = News::whereNotNull('published_at')
+            ->where('published_at', '<=', now());
+
+        if (! $isExplicit && ! empty($keywords)) {
+            $query->where(function (Builder $q) use ($keywords) {
+                foreach ($keywords as $word) {
+                    $q->orWhereRaw('LOWER(title) LIKE ?', ["%{$word}%"])
+                        ->orWhereRaw('LOWER(content) LIKE ?', ["%{$word}%"]);
+                }
+            });
+        } elseif (! $isExplicit) {
+            return null;
+        }
+
+        $items = $query->orderByDesc('published_at')->limit(5)->get();
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        $entries = [];
+        foreach ($items as $item) {
+            $date = $item->published_at?->format('d M Y') ?? '-';
+            $excerpt = Str::limit(strip_tags($item->content), 350);
+            $entries[] = "- [{$date}] {$item->title}: {$excerpt}";
+        }
+
+        return "Berita & Pengumuman Terbaru:\n".implode("\n", $entries);
     }
 }
