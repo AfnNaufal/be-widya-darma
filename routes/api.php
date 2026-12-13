@@ -64,7 +64,7 @@ Route::post('/visits', [PageVisitController::class, 'store']);
 
 // AI Chatbot (Dilengkapi Rate Limiter 60 request / menit sesuai NFR-04)
 Route::prefix('chat')->middleware('throttle:chatbot')->group(function () {
-    Route::post('/session', [ChatController::class, 'start']);
+    Route::post('/session', [ChatController::class, 'start'])->name('chat.start');
     Route::post('/send', [ChatController::class, 'sendMessage']);
     Route::get('/history', [ChatController::class, 'history']);
     Route::delete('/session', [ChatController::class, 'end']);

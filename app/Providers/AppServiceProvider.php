@@ -35,12 +35,18 @@ class AppServiceProvider extends ServiceProvider
     {
         // Rate limiter khusus untuk AI Chatbot (NFR-04 & Security Hardening: Anti-Spoofing via IP)
         RateLimiter::for('chatbot', function (Request $request) {
-            return Limit::perMinute(60)->by($request->ip())->response(function () {
+            $tooManyRequests = function (Request $request, array $headers) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Terlalu banyak permintaan chat dalam waktu singkat. Silakan tunggu sebentar sebelum mengirim pesan kembali.',
-                ], 429);
-            });
+                ], 429, $headers);
+            };
+            $limits = [Limit::perMinute(60)->by('chat:'.$request->ip())->response($tooManyRequests)];
+            if ($request->routeIs('chat.start')) {
+                $limits[] = Limit::perMinute(10)->by('start:'.$request->ip())->response($tooManyRequests);
+            }
+
+            return $limits;
         });
 
         foreach ([

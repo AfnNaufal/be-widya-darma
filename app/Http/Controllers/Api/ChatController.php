@@ -8,6 +8,7 @@ use App\Models\News;
 use App\Services\ChatbotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class ChatController extends Controller
@@ -33,14 +34,34 @@ class ChatController extends Controller
             $request->merge(['message' => $request->input('question')]);
         }
         $validated = $request->validate(['message' => ['required', 'string', 'max:2000']]);
+        if ($this->chatbotService->concernsCredentials($validated['message'])) {
+            return response()->json([
+                'success' => false,
+                'code' => 'chat_message_blocked',
+                'message' => 'Akses ditolak. Chat ini hanya melayani pertanyaan seputar informasi SMA Widya Darma.',
+            ], 403, ['Cache-Control' => 'no-store']);
+        }
+
         $session = $this->activeSession($request, touch: true);
         if (! $session) {
             return $this->expired();
         }
 
-        $data = $this->chatbotService->handleQuestion($session, $validated['message']);
+        $lock = Cache::lock('chat:send:'.$session->session_id, 30);
+        if (! $lock->get()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Pesan sebelumnya masih diproses. Tunggu sebentar sebelum mengirim lagi.',
+            ], 429, ['Cache-Control' => 'no-store']);
+        }
 
-        return $this->respond([...$data, 'expires_at' => $session->expiresAt()]);
+        try {
+            $data = $this->chatbotService->handleQuestion($session, $validated['message']);
+
+            return $this->respond([...$data, 'expires_at' => $session->expiresAt()]);
+        } finally {
+            $lock->release();
+        }
     }
 
     public function history(Request $request): JsonResponse

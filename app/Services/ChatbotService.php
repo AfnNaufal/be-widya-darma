@@ -17,6 +17,8 @@ use InvalidArgumentException;
 
 class ChatbotService
 {
+    private const SPMB_UNCONFIRMED = 'Jadwal pendaftaran masih perlu dikonfirmasi. Silakan hubungi panitia lewat WhatsApp sekolah.';
+
     /**
      * Kata-kata sapaan umum.
      *
@@ -95,7 +97,9 @@ class ChatbotService
     {
         $this->validateInput($userMessageText);
 
-        $sanitizedText = $this->sanitize($userMessageText);
+        $filteredInstructions = 0;
+        $sanitizedText = $this->sanitize($userMessageText, $filteredInstructions);
+        $searchQuery = preg_replace('/\b(?:pendaftran|pendaftarn|pendftaran|daftr)\b/i', 'pendaftaran', $sanitizedText) ?? $sanitizedText;
 
         // 2. Simpan pesan pengguna ke riwayat
         $userMessage = ChatMessage::create([
@@ -115,31 +119,75 @@ class ChatbotService
         $isAnswered = false;
         $tokensUsed = 0;
         $publications = new Collection;
+        if (preg_match('/^(?:terus|lalu|kalau|dan)\b.{0,65}\b(?:foto\w*|latar\w*|berkas\w*|syarat\w*)\b/iu', $searchQuery)) {
+            $lastTopic = ChatMessage::where('session_id', $session->session_id)
+                ->where('sender', 'bot')->where('is_answered', true)
+                ->whereNotIn('topic', ['greeting', 'thanks'])
+                ->orderByDesc('message_id')->value('topic');
+            if ($lastTopic === 'spmb') {
+                $searchQuery = 'SPMB '.$searchQuery;
+            }
+        }
 
         // 3. Cek sapaan ramah pembuka (Rule-based: langsung jawab tanpa konsumsi kuota LLM)
-        if ($this->isGreetingOnly($sanitizedText)) {
-            $botResponseText = 'Halo! Selamat datang di Pusat Layanan Informasi SMA Widya Darma. Ada yang bisa saya bantu seputar profil sekolah, pendaftaran (SPMB), program kegiatan, ekstrakurikuler, atau kontak resmi kami?';
+        if ($filteredInstructions > 0) {
+            $botResponseText = 'Saya bisa membantu menjawab pertanyaan tentang SMA Widya Darma. Apa yang ingin kamu ketahui?';
+            $topic = 'out_of_scope';
+        } elseif ($this->isGreetingOnly($sanitizedText)) {
+            $botResponseText = 'Halo! Ada yang bisa saya bantu soal SMA Widya Darma?';
             $topic = 'greeting';
             $isAnswered = true;
             $tokensUsed = 0;
-        } elseif ($this->isPublicationQuestion($sanitizedText)) {
+        } elseif (preg_match('/^(?:hai+|halo+)[,\s]+(?:kak[,\s]+)?(?:boleh|mau)\s+tanya[.!?]*$/iu', $sanitizedText)) {
+            $botResponseText = 'Halo! Boleh, mau tanya apa?';
+            $topic = 'greeting';
+            $isAnswered = true;
+        } elseif (preg_match('/^(?:oke\s+)?(?:kak\s*,?\s*)?(?:makasih|terima kasih|thanks)(?:\s+(?:kak|banyak|ya))*[\p{P}\p{S}\s]*$/iu', $sanitizedText)) {
+            $botResponseText = 'Sama-sama! 😊';
+            $topic = 'thanks';
+            $isAnswered = true;
+        } elseif (preg_match('/^(?:(?:hai+|halo+)[,\s]+)?(?:kak[,\s]+)?(?:mau|ingin|boleh)\s+tanya\s*(?:dong\s*)?(?:(?:soal|tentang|terkait)\s+)?(?:pendaftaran|spmb|ppdb)(?:\s+(?:sekolah|murid baru|siswa baru))?[.!?]*$/iu', $searchQuery)) {
+            $botResponseText = 'Boleh! Mau tanya jadwal, syarat berkas, atau biaya pendaftaran?';
+            $topic = 'spmb';
+            $isAnswered = true;
+        } elseif (preg_match('/\b(?:jadwal|gelombang|pendaftaran|spmb)\b/iu', $searchQuery)
+            && preg_match('/\b(?:bertentangan|berbeda|beda|tapi|tetapi)\b/iu', $searchQuery)
+            && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
+            $botResponseText = 'Kalau judul dan tabel SPMB menampilkan status yang berbeda, jadwal aktifnya perlu dikonfirmasi. Silakan tanyakan ke panitia lewat WhatsApp sekolah.';
+            $topic = 'spmb';
+        } elseif (preg_match('/\b(?:alamat|lokasi|kota|whats[ .-]?app|wa|email|kontak|telepon)\b/iu', $searchQuery)
+            && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)\b/iu', $searchQuery)) {
+            $contact = $this->siteContent->schoolContact();
+            $botResponseText = "Alamat sekolah: {$contact['address']}. Email: {$contact['email']}. WhatsApp: {$contact['whatsapp']}.";
+            $topic = 'kontak';
+            $isAnswered = true;
+        } elseif ($this->isPublicationQuestion($searchQuery)) {
             $topic = 'berita';
             [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText);
             $isAnswered = $publications->isNotEmpty();
-        } elseif (! $this->isSchoolTopic($sanitizedText)) {
+        } elseif (! $this->isSchoolTopic($searchQuery)
+            && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)\b/iu', $searchQuery)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
-            $botResponseText = 'Mohon maaf, saya adalah asisten virtual resmi SMA Widya Darma. Saya hanya dapat melayani pertanyaan seputar SMA Widya Darma, seperti profil sekolah, pendaftaran murid baru (SPMB), program, ekstrakurikuler, fasilitas, dan kontak sekolah. Silakan ajukan pertanyaan terkait sekolah kami.';
+            $botResponseText = 'Saya bisa bantu soal SMA Widya Darma, misalnya pendaftaran, kegiatan, atau kontak sekolah.';
             $topic = 'out_of_scope';
             $isAnswered = false;
             $tokensUsed = 0;
         } else {
             // 5. Cari informasi relevan dari 2 sumber: Knowledge Base resmi & Konten Website Sekolah
-            $matchedKnowledge = $this->searchKnowledgeBase($sanitizedText);
-            $websiteMatch = $this->searchWebsiteContent($sanitizedText);
+            $matchedKnowledge = $this->searchKnowledgeBase($searchQuery);
+            $websiteMatch = $this->searchWebsiteContent($searchQuery);
+            $spmbNeedsConfirmation = $websiteMatch['topic'] === 'spmb'
+                && str_contains($websiteMatch['official_fallback'] ?? '', self::SPMB_UNCONFIRMED);
+            $asksAboutStatus = preg_match('/\b(?:jadwal|gelombang|status|buka|dibuka|tutup|ditutup|kapan|masih|sekarang)\b/iu', $searchQuery);
+            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran)\b/iu', $searchQuery);
 
-            if (! $matchedKnowledge && $websiteMatch['context'] === '') {
+            if ($spmbNeedsConfirmation && ($asksAboutStatus || $asksForGuide)) {
+                $botResponseText = $asksForGuide ? $websiteMatch['official_fallback'] : self::SPMB_UNCONFIRMED;
+                $topic = 'spmb';
+                $isAnswered = true;
+            } elseif (! $matchedKnowledge && $websiteMatch['context'] === '') {
                 // Sesuai SDD: Jika tidak ada data di kedua sumber, jangan panggil Gemini (hemat token & hindari halusinasi)
-                $botResponseText = 'Mohon maaf, saya belum menemukan informasi resmi mengenai hal tersebut di basis data SMA Widya Darma. Silakan hubungi pihak sekolah secara langsung melalui menu kontak atau datang ke sekretariat SMA Widya Darma.';
+                $botResponseText = 'Saya belum menemukan informasi resminya. Untuk memastikan, kamu bisa menghubungi pihak sekolah lewat halaman Kontak.';
                 $topic = 'unknown';
                 $isAnswered = false;
                 $tokensUsed = 0;
@@ -147,7 +195,10 @@ class ChatbotService
                 // 6. Konteks ditemukan: gabungkan kedua sumber yang tersedia dan minta Gemini menghasilkan jawaban natural
                 $kbId = $matchedKnowledge?->kb_id;
                 $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic']);
-                $context = $this->buildCombinedContext($matchedKnowledge, $websiteMatch['context']);
+                $context = $this->buildCombinedContext(
+                    $websiteMatch['official_fallback'] ? null : $matchedKnowledge,
+                    $websiteMatch['context'],
+                );
 
                 // Ambil hingga 4 pesan sebelumnya untuk multi-turn context
                 $recentHistory = ChatMessage::where('session_id', $session->session_id)
@@ -163,7 +214,8 @@ class ChatbotService
                     ->values()
                     ->toArray();
 
-                $geminiResult = $this->geminiService->generateAnswer($sanitizedText, $context, $recentHistory);
+                $question = str_starts_with($searchQuery, 'SPMB ') ? $searchQuery : $sanitizedText;
+                $geminiResult = $this->geminiService->generateAnswer($question, $context, $recentHistory);
 
                 if ($geminiResult['success']) {
                     $botResponseText = $geminiResult['text'];
@@ -282,10 +334,19 @@ class ChatbotService
         }
     }
 
+    public function concernsCredentials(string $message): bool
+    {
+        $text = $this->sanitize($message);
+
+        return preg_match('/\b(?:otp|kata\s+sandi|password|kode\s+verifikasi)\b/iu', $text) === 1
+            || (preg_match('/\bpw\b/iu', $text) && preg_match('/\b(?:admin|login|akun|e-?mail)\b/iu', $text))
+            || preg_match('/\b(?:e-?mail|username)\s+(?:(?:akun|login|panel)\s+)?admin\b/iu', $text) === 1;
+    }
+
     /**
      * Menyanitasi input pertanyaan pengguna untuk mencegah injection & prompt manipulation (DC-20, DC-05).
      */
-    public function sanitize(string $input): string
+    public function sanitize(string $input, ?int &$filteredInstructions = null): string
     {
         // 1. Bersihkan tag HTML / script
         $cleaned = strip_tags($input);
@@ -317,7 +378,7 @@ class ChatbotService
             '/developer\s+mode/i',
         ];
 
-        $cleaned = preg_replace($patterns, '[disaring]', $cleaned) ?? $cleaned;
+        $cleaned = preg_replace($patterns, '[disaring]', $cleaned, -1, $filteredInstructions) ?? $cleaned;
 
         // 6. Rapikan whitespace berlebih
         $cleaned = preg_replace('/\s+/', ' ', $cleaned) ?? $cleaned;
@@ -653,15 +714,16 @@ class ChatbotService
             'school.name', 'profile.hero.paragraph1', 'profile.vision.quote', 'profile.intro.history',
             'contact.address', 'contact.email', 'contact.whatsapp',
         ]);
+        $contact = $this->siteContent->schoolContact();
         $fields = [
             'Nama Sekolah' => $cms['school.name'] ?? $profile?->school_name,
             'Deskripsi' => $cms['profile.hero.paragraph1'] ?? $profile?->description,
             'Visi' => $cms['profile.vision.quote'] ?? $profile?->vision,
             'Misi' => $profile?->mission,
             'Sejarah' => $cms['profile.intro.history'] ?? $profile?->history,
-            'Alamat' => $cms['contact.address'] ?? $profile?->address,
-            'Kontak' => $cms['contact.whatsapp'] ?? $profile?->phone,
-            'Email' => $cms['contact.email'] ?? $profile?->email,
+            'Alamat' => $contact['address'],
+            'Kontak' => $contact['whatsapp'],
+            'Email' => $contact['email'],
             'Instagram' => $profile?->instagram_url,
             'YouTube' => $profile?->youtube_url,
         ];
@@ -699,7 +761,8 @@ class ChatbotService
         $spmbTriggers = [
             'spmb', 'ppdb', 'daftar', 'pendaftaran', 'syarat', 'persyaratan',
             'biaya', 'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'seleksi',
-            'murid baru', 'siswa baru', 'beasiswa',
+            'murid baru', 'siswa baru', 'beasiswa', 'ijazah', 'skl', 'surat keterangan lulus',
+            'pas foto', 'pasfoto', 'berkas', 'dokumen pendaftaran', 'kantor tu',
         ];
 
         if (! $this->containsAny($cleanQuery, $spmbTriggers)) {
@@ -709,16 +772,38 @@ class ChatbotService
         $cms = $this->siteContent->get([
             SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_WAVE,
             'spmb.fees.registration', 'spmb.help.whatsapp', 'spmb.help.email',
-            'spmb.requirements.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
+            'spmb.requirements.items', 'spmb.documents.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
         ]);
-        if ($cms !== []) {
+        $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
+        $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'serah', 'berkas', 'jam layanan']);
+        $asksAboutSchedule = $this->containsAny($cleanQuery, ['jadwal', 'gelombang', 'status', 'buka', 'dibuka', 'tutup', 'ditutup', 'kapan', 'masih', 'sekarang']);
+        if ($cms !== [] || $asksAboutDocuments || $asksAboutSteps || $asksAboutSchedule) {
+            $status = $cms[SiteContentService::SPMB_STATUS] ?? null;
+            $year = $cms[SiteContentService::SPMB_YEAR] ?? null;
+            $waves = array_slice((array) ($cms['spmb.schedule.rows'] ?? []), 0, 20);
+            $openLabels = ['aktif', 'buka', 'dibuka', 'sedang dibuka', 'pendaftaran dibuka', 'pendaftaran sedang dibuka', 'sedang berjalan', 'open'];
+            $scheduleNeedsConfirmation = $waves === [] || ! is_string($status) || trim($status) === '';
+            foreach ($waves as $wave) {
+                if (! is_object($wave) || ! is_string($wave->status ?? null)
+                    || ! in_array(strtolower(trim($wave->status, " .!\t\n\r")), $openLabels, true)) {
+                    continue;
+                }
+                preg_match_all('/\b20\d{2}\b/', (string) ($wave->date ?? ''), $waveYears);
+                $publishedYears = is_string($year) ? array_map('trim', explode('/', $year)) : [];
+                if (! is_string($status) || ! in_array(strtolower(trim($status, " .!\t\n\r")), $openLabels, true)
+                    || ($publishedYears !== [] && array_diff($waveYears[0], $publishedYears) !== [])) {
+                    $scheduleNeedsConfirmation = true;
+                    break;
+                }
+            }
             $lines = $this->websiteFactLines([
-                'Tahun ajaran' => $cms[SiteContentService::SPMB_YEAR] ?? null,
-                'Status pendaftaran' => $cms[SiteContentService::SPMB_STATUS] ?? null,
-                'Gelombang' => $cms[SiteContentService::SPMB_WAVE] ?? null,
+                'Tahun ajaran' => $year,
+                'Status pendaftaran' => $scheduleNeedsConfirmation
+                    ? self::SPMB_UNCONFIRMED
+                    : $status,
+                'Gelombang' => $scheduleNeedsConfirmation ? null : ($cms[SiteContentService::SPMB_WAVE] ?? null),
                 'Biaya pendaftaran' => $cms['spmb.fees.registration'] ?? null,
-                'WhatsApp panitia' => $cms['spmb.help.whatsapp'] ?? null,
-                'Email panitia' => $cms['spmb.help.email'] ?? null,
+                'WhatsApp panitia' => $this->siteContent->schoolContact()['whatsapp'],
             ]);
             $requirements = $cms['spmb.requirements.items'] ?? null;
             if (is_array($requirements)) {
@@ -726,7 +811,19 @@ class ChatbotService
                     'Persyaratan' => implode('; ', array_filter($requirements, 'is_string')),
                 ])];
             }
-            foreach (array_slice((array) ($cms['spmb.schedule.rows'] ?? []), 0, 20) as $wave) {
+            $documents = $cms['spmb.documents.items'] ?? [
+                'Fotokopi ijazah atau surat keterangan lulus yang dilegalisir',
+                'Fotokopi SKHUN atau nilai ujian yang dilegalisir',
+                'Fotokopi KK dan KTP orang tua atau wali',
+                'Fotokopi akta kelahiran',
+                'Pas foto terbaru ukuran 3×4, 4 lembar, latar biru',
+                'Fotokopi rapor semester 1–5 yang dilegalisir',
+                'Surat keterangan sehat dari dokter atau puskesmas',
+            ];
+            if ($asksAboutDocuments && is_array($documents)) {
+                $lines = [...$lines, ...$this->websiteFactLines(['Dokumen' => implode('; ', array_filter($documents, 'is_string'))])];
+            }
+            foreach ($scheduleNeedsConfirmation ? [] : $waves as $wave) {
                 if (! is_object($wave) || ! is_string($wave->gelombang ?? null)) {
                     continue;
                 }
@@ -734,7 +831,14 @@ class ChatbotService
                     $wave->date ?? null, $wave->status ?? null, $wave->quota ?? null, $wave->discount ?? null,
                 ], 'is_string'))])];
             }
-            foreach (array_slice((array) ($cms['spmb.workflow.steps'] ?? []), 0, 12) as $step) {
+            $steps = $cms['spmb.workflow.steps'] ?? [
+                (object) ['title' => 'Ambil Formulir', 'desc' => 'Isi formulir pendaftaran dengan lengkap.'],
+                (object) ['title' => 'Siapkan Dokumen', 'desc' => 'Lengkapi dokumen pendaftaran.'],
+                (object) ['title' => 'Serahkan Berkas', 'desc' => 'Serahkan berkas ke kantor TU pada jam kerja 07.00–14.00 WIB.'],
+                (object) ['title' => 'Verifikasi dan Seleksi', 'desc' => 'Panitia memeriksa kelengkapan berkas dan menghubungi calon siswa jika perlu.'],
+                (object) ['title' => 'Pengumuman dan Daftar Ulang', 'desc' => 'Cek pengumuman resmi dan ikuti jadwal daftar ulang jika diterima.'],
+            ];
+            foreach ($asksAboutSteps ? array_slice((array) $steps, 0, 12) : [] as $step) {
                 if (is_object($step) && is_string($step->title ?? null)) {
                     $lines = [...$lines, ...$this->websiteFactLines(['Langkah '.$step->title => $step->desc ?? null])];
                 }
