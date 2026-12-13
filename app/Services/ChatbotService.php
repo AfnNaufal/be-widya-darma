@@ -11,6 +11,7 @@ use App\Models\Program;
 use App\Models\SchoolProfile;
 use App\Models\Spmb;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -81,6 +82,7 @@ class ChatbotService
      *     session_id: int,
      *     user_message: string,
      *     bot_response: string,
+     *     publications: array<int, array{slug: string, title: string, category: string, description: string}>,
      *     kb_id: ?int,
      *     topic: ?string,
      *     intent: ?string,
@@ -112,6 +114,7 @@ class ChatbotService
         $topic = null;
         $isAnswered = false;
         $tokensUsed = 0;
+        $publications = new Collection;
 
         // 3. Cek sapaan ramah pembuka (Rule-based: langsung jawab tanpa konsumsi kuota LLM)
         if ($this->isGreetingOnly($sanitizedText)) {
@@ -119,6 +122,28 @@ class ChatbotService
             $topic = 'greeting';
             $isAnswered = true;
             $tokensUsed = 0;
+        } elseif ($categories = $this->publicationCategories($sanitizedText)) {
+            $query = News::published();
+            if ($categories !== ['*']) {
+                $query->whereIn('category', $categories);
+            }
+
+            $publications = $query->orderByDesc('published_at')->orderByDesc('created_at')
+                ->orderByDesc('news_id')->limit(3)->get();
+            $topic = 'berita';
+            $botResponseText = 'Saya belum menemukan publikasi yang cocok di Galeri Kegiatan.';
+            if ($publications->isNotEmpty()) {
+                $isAnswered = true;
+                $context = $publications->map(fn (News $item) => $item->title.': '.Str::limit(strip_tags($item->content), 400))->implode("\n");
+                $result = $this->geminiService->generateAnswer(
+                    $sanitizedText,
+                    $this->buildCombinedContext(null, "Publikasi resmi Galeri Kegiatan:\n".$context),
+                );
+                $botResponseText = $result['success']
+                    ? $result['text']
+                    : 'Berikut publikasi terbaru yang saya temukan di Galeri Kegiatan.';
+                $tokensUsed = $result['tokens_used'];
+            }
         } elseif (! $this->isSchoolTopic($sanitizedText)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
             $botResponseText = 'Mohon maaf, saya adalah asisten virtual resmi SMA Widya Darma. Saya hanya dapat melayani pertanyaan seputar SMA Widya Darma, seperti profil sekolah, pendaftaran murid baru (SPMB), program, ekstrakurikuler, fasilitas, dan kontak sekolah. Silakan ajukan pertanyaan terkait sekolah kami.';
@@ -182,6 +207,7 @@ class ChatbotService
             'topic' => $topic,
             'is_answered' => $isAnswered,
             'tokens_used' => $tokensUsed,
+            'publication_ids' => $publications->isEmpty() ? null : $publications->modelKeys(),
             'created_at' => now(),
         ]);
 
@@ -189,6 +215,7 @@ class ChatbotService
             'session_id' => $session->session_id,
             'user_message' => $sanitizedText,
             'bot_response' => $botResponseText,
+            'publications' => $publications->map($this->publicationCard(...))->all(),
             'answer' => $botResponseText,
             'kb_id' => $kbId,
             'topic' => $topic,
@@ -196,6 +223,32 @@ class ChatbotService
             'is_answered' => $isAnswered,
             'tokens_used' => $tokensUsed,
             'created_at' => $botMessage->created_at,
+        ];
+    }
+
+    /** @return list<string> */
+    private function publicationCategories(string $question): array
+    {
+        if (preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question)) {
+            return [];
+        }
+
+        return match (true) {
+            preg_match('/\b(?:prestasi|juara|medali|penghargaan)\b/iu', $question) === 1 => ['Prestasi', 'Prestasi Akademik'],
+            preg_match('/\b(?:jurnal|karya)\b/iu', $question) === 1 => ['Jurnal', 'Karya', 'Jurnal Karya', 'Jurnal / Karya'],
+            preg_match('/\b(?:berita|kabar|publikasi|galeri kegiatan|kegiatan terbaru)\b/iu', $question) === 1 => ['*'],
+            default => [],
+        };
+    }
+
+    /** @return array{slug: string, title: string, category: string, description: string} */
+    public function publicationCard(News $item): array
+    {
+        return [
+            'slug' => $item->slug,
+            'title' => $item->title,
+            'category' => $item->category,
+            'description' => Str::limit(Str::squish(strip_tags($item->excerpt ?: $item->content)), 115),
         ];
     }
 

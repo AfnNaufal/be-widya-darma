@@ -285,6 +285,36 @@ class ChatbotFeatureTest extends TestCase
         $this->assertStringNotContainsString('</context>', $sanitized);
     }
 
+    public function test_achievement_cards_only_include_three_published_achievements_and_restore_from_history(): void
+    {
+        $admin = Admin::create(['name' => 'Admin uji', 'email' => 'achievements@example.test', 'password' => Str::random(36)]);
+        $token = $this->newToken();
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')->once()->andReturn(['success' => false, 'text' => '', 'tokens_used' => 0]);
+        });
+        $attributes = ['admin_id' => $admin->admin_id, 'content' => 'Prestasi resmi siswa.', 'status' => 'Terbit'];
+
+        foreach ([4, 3, 2, 1] as $age) {
+            News::create($attributes + [
+                'title' => "Prestasi hari ke-{$age}",
+                'slug' => "prestasi-{$age}",
+                'category' => 'Prestasi',
+                'published_at' => now()->subDays($age),
+            ]);
+        }
+        News::create($attributes + ['title' => 'Kegiatan lain', 'slug' => 'kegiatan-lain', 'category' => 'Galeri Kegiatan', 'published_at' => now()]);
+        News::create(['status' => 'Draft'] + $attributes + ['title' => 'Prestasi draf', 'slug' => 'prestasi-draf', 'category' => 'Prestasi', 'published_at' => now()]);
+        News::create($attributes + ['title' => 'Prestasi terjadwal', 'slug' => 'prestasi-terjadwal', 'category' => 'Prestasi', 'published_at' => now()->addDay()]);
+
+        $sent = $this->withToken($token)->postJson('/api/chat/send', ['message' => 'Prestasi di sekolah akhir ini apa aja?']);
+
+        $sent->assertOk()->assertJsonCount(3, 'data.publications');
+        $this->assertSame(['prestasi-1', 'prestasi-2', 'prestasi-3'], array_column($sent->json('data.publications'), 'slug'));
+        News::where('slug', 'prestasi-2')->update(['status' => 'Draft']);
+        $history = $this->withToken($token)->getJson('/api/chat/history')->assertOk();
+        $this->assertSame(['prestasi-1', 'prestasi-3'], array_column($history->json('data.messages.1.publications'), 'slug'));
+    }
+
     public function test_chatbot_reads_from_website_content_when_not_in_knowledge_base(): void
     {
         $admin = Admin::create(['name' => 'Admin uji', 'email' => 'website@example.test', 'password' => Str::random(36)]);

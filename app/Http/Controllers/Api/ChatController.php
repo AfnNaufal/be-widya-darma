@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ChatSession;
+use App\Models\News;
 use App\Services\ChatbotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -50,7 +51,19 @@ class ChatController extends Controller
         }
 
         $messages = $session->messages()->orderByDesc('message_id')->limit(100)
-            ->get(['message_id', 'sender', 'message', 'reply_to_message_id'])->reverse()->values();
+            ->get(['message_id', 'sender', 'message', 'reply_to_message_id', 'publication_ids'])->reverse()->values();
+        $publicationIds = $messages->pluck('publication_ids')->flatten()->filter()->unique();
+        $publications = $publicationIds->isEmpty()
+            ? collect()
+            : News::published()->whereKey($publicationIds->all())->get()->keyBy('news_id');
+        $messages = $messages->map(fn ($message) => [
+            ...$message->makeHidden('publication_ids')->toArray(),
+            'publications' => collect($message->publication_ids)
+                ->map(fn ($id) => $publications->get($id))
+                ->filter()
+                ->map($this->chatbotService->publicationCard(...))
+                ->values()->all(),
+        ]);
 
         return $this->respond(['messages' => $messages, 'expires_at' => $session->expiresAt()]);
     }

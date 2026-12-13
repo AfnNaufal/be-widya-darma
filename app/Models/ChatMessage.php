@@ -23,6 +23,7 @@ class ChatMessage extends Model
         'topic',
         'is_answered',
         'tokens_used',
+        'publication_ids',
         'created_at',
     ];
 
@@ -31,6 +32,7 @@ class ChatMessage extends Model
         return [
             'is_answered' => 'boolean',
             'tokens_used' => 'integer',
+            'publication_ids' => 'array',
             'created_at' => 'datetime',
         ];
     }
