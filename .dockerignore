@@ -1,0 +1,14 @@
+.git
+.env*
+vendor
+node_modules
+database/*.sqlite*
+storage/app/**
+!storage/app/.gitignore
+!storage/app/private/
+!storage/app/private/.gitignore
+!storage/app/public/
+!storage/app/public/.gitignore
+storage/logs/*.log
+bootstrap/cache/*.php
+.phpunit.result.cache
