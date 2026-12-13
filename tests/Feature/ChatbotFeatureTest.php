@@ -287,8 +287,9 @@ class ChatbotFeatureTest extends TestCase
 
     public function test_chatbot_reads_from_website_content_when_not_in_knowledge_base(): void
     {
-        $admin = Admin::first();
-        $this->assertNotNull($admin);
+        $admin = Admin::create(['name' => 'Admin uji', 'email' => 'website@example.test', 'password' => Str::random(36)]);
+
+        $token = $this->newToken();
 
         $program = Program::create([
             'admin_id' => $admin->admin_id,
@@ -320,9 +321,8 @@ class ChatbotFeatureTest extends TestCase
             });
 
             $programResponse = $this->postJson('/api/chat/send', [
-                'visitor_token' => $this->visitorToken,
                 'message' => 'Apa saja program unggulan di SMA Widya Darma?',
-            ]);
+            ], ['Authorization' => 'Bearer '.$token]);
 
             $programResponse->assertStatus(200)
                 ->assertJson([
@@ -335,9 +335,8 @@ class ChatbotFeatureTest extends TestCase
                 ]);
 
             $newsResponse = $this->postJson('/api/chat/send', [
-                'visitor_token' => $this->visitorToken,
                 'message' => 'Ada berita terbaru apa di sekolah?',
-            ]);
+            ], ['Authorization' => 'Bearer '.$token]);
 
             $newsResponse->assertStatus(200)
                 ->assertJson([
