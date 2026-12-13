@@ -53,9 +53,19 @@ class ChatHistoryController extends Controller
             ->orderBy('question')
             ->limit(10)->get();
 
+        $topics = DB::table('chat_messages as reply')
+            ->join('chat_messages as question', 'question.message_id', '=', 'reply.reply_to_message_id')
+            ->where('reply.sender', 'bot')
+            ->where('question.sender', 'user')
+            ->where('question.created_at', '>=', now()->subDays(30))
+            ->whereNotIn('reply.topic', ['greeting', 'out_of_scope', 'unknown', ''])
+            ->selectRaw('LOWER(reply.topic) as topic, COUNT(DISTINCT question.message_id) as total')
+            ->groupByRaw('LOWER(reply.topic)')
+            ->orderByDesc('total')->orderBy('topic')->limit(10)->get();
+
         return response()->json([
             'success' => true,
-            'data' => ['history' => $page, 'popular' => $popular],
+            'data' => ['history' => $page, 'popular' => $popular, 'topics' => $topics],
         ], headers: ['Cache-Control' => 'no-store']);
     }
 }

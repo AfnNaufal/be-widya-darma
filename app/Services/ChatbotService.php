@@ -139,7 +139,7 @@ class ChatbotService
             } else {
                 // 6. Konteks ditemukan: gabungkan kedua sumber yang tersedia dan minta Gemini menghasilkan jawaban natural
                 $kbId = $matchedKnowledge?->kb_id;
-                $topic = $matchedKnowledge?->category ?? $websiteMatch['topic'];
+                $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic']);
                 $context = $this->buildCombinedContext($matchedKnowledge, $websiteMatch['context']);
 
                 // Ambil hingga 4 pesan sebelumnya untuk multi-turn context
@@ -164,7 +164,8 @@ class ChatbotService
                     $isAnswered = true;
                 } else {
                     // Skenario alternatif SDD: Fault tolerance jika API bermasalah, gunakan isi konten resmi langsung
-                    $botResponseText = $matchedKnowledge?->content ?? $websiteMatch['fallback_text'];
+                    $botResponseText = $websiteMatch['official_fallback']
+                        ?? $matchedKnowledge?->content ?? $websiteMatch['fallback_text'];
                     $tokensUsed = 0;
                     $isAnswered = true;
                 }
@@ -471,7 +472,9 @@ class ChatbotService
         }
 
         if ($websiteContext !== '') {
-            $sections[] = "[SUMBER 2: KONTEN WEBSITE PROFIL SEKOLAH]\n".$websiteContext;
+            $sections[] = "[SUMBER 2: KONTEN WEBSITE PROFIL SEKOLAH]\n"
+                ."Utamakan fakta yang tercantum sebagai data resmi dari website jika ada perbedaan dengan sumber lain.\n"
+                .$websiteContext;
         }
 
         return implode("\n\n", $sections);
@@ -481,7 +484,7 @@ class ChatbotService
      * Mencari informasi relevan dari tabel konten dinamis website sekolah
      * (SchoolProfile, SPMB, Extracurricular, Program, dan News).
      *
-     * @return array{context: string, topic: ?string, fallback_text: string}
+     * @return array{context: string, topic: ?string, fallback_text: string, official_fallback: ?string}
      */
     public function searchWebsiteContent(string $query): array
     {
@@ -490,6 +493,7 @@ class ChatbotService
 
         $sections = [];
         $detectedTopic = null;
+        $officialFallback = null;
 
         $sources = [
             'profil' => fn () => $this->fetchSchoolProfileContext($cleanQuery, $keywords),
@@ -504,6 +508,14 @@ class ChatbotService
             if ($content !== null) {
                 $sections[] = $content;
                 $detectedTopic ??= $topicName;
+                if (str_starts_with($content, 'Informasi SPMB resmi dari website:')) {
+                    $officialFallback = $content;
+                    $detectedTopic = 'spmb';
+                } elseif ($officialFallback === null
+                    && str_starts_with($content, 'Profil resmi dari website:')
+                    && $this->containsAny($cleanQuery, ['alamat', 'lokasi', 'kontak', 'email', 'whatsapp', 'telepon', 'hubungi'])) {
+                    $officialFallback = $content;
+                }
             }
         }
 
@@ -513,6 +525,7 @@ class ChatbotService
             'context' => $combined,
             'topic' => $detectedTopic,
             'fallback_text' => $combined,
+            'official_fallback' => $officialFallback,
         ];
     }
 
@@ -571,24 +584,44 @@ class ChatbotService
         }
 
         $profile = SchoolProfile::first();
-        if (! $profile) {
+        $cms = $this->siteContent->get([
+            'school.name', 'profile.hero.paragraph1', 'profile.vision.quote', 'profile.intro.history',
+            'contact.address', 'contact.email', 'contact.whatsapp',
+        ]);
+        $fields = [
+            'Nama Sekolah' => $cms['school.name'] ?? $profile?->school_name,
+            'Deskripsi' => $cms['profile.hero.paragraph1'] ?? $profile?->description,
+            'Visi' => $cms['profile.vision.quote'] ?? $profile?->vision,
+            'Misi' => $profile?->mission,
+            'Sejarah' => $cms['profile.intro.history'] ?? $profile?->history,
+            'Alamat' => $cms['contact.address'] ?? $profile?->address,
+            'Kontak' => $cms['contact.whatsapp'] ?? $profile?->phone,
+            'Email' => $cms['contact.email'] ?? $profile?->email,
+            'Instagram' => $profile?->instagram_url,
+            'YouTube' => $profile?->youtube_url,
+        ];
+        $lines = $this->websiteFactLines($fields);
+
+        if ($lines === []) {
             return null;
         }
 
-        $lines = array_filter([
-            $profile->school_name ? "Nama Sekolah: {$profile->school_name}" : null,
-            $profile->description ? "Deskripsi: {$profile->description}" : null,
-            $profile->vision ? "Visi: {$profile->vision}" : null,
-            $profile->mission ? "Misi: {$profile->mission}" : null,
-            $profile->history ? "Sejarah: {$profile->history}" : null,
-            $profile->address ? "Alamat: {$profile->address}" : null,
-            $profile->phone ? "Telepon: {$profile->phone}" : null,
-            $profile->email ? "Email: {$profile->email}" : null,
-            $profile->instagram_url ? "Instagram: {$profile->instagram_url}" : null,
-            $profile->youtube_url ? "YouTube: {$profile->youtube_url}" : null,
-        ]);
+        $heading = $cms === [] ? 'Profil Sekolah:' : 'Profil resmi dari website:';
 
-        return empty($lines) ? null : "Profil Sekolah:\n".implode("\n", $lines);
+        return $heading."\n".implode("\n", $lines);
+    }
+
+    /** @return list<string> */
+    private function websiteFactLines(array $fields): array
+    {
+        $lines = [];
+        foreach ($fields as $label => $value) {
+            if (is_string($value) && trim($value) !== '') {
+                $lines[] = $label.': '.Str::limit(trim(strip_tags($value)), 650);
+            }
+        }
+
+        return $lines;
     }
 
     /**
@@ -606,6 +639,45 @@ class ChatbotService
 
         if (! $this->containsAny($cleanQuery, $spmbTriggers)) {
             return null;
+        }
+
+        $cms = $this->siteContent->get([
+            SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_WAVE,
+            'spmb.fees.registration', 'spmb.help.whatsapp', 'spmb.help.email',
+            'spmb.requirements.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
+        ]);
+        if ($cms !== []) {
+            $lines = $this->websiteFactLines([
+                'Tahun ajaran' => $cms[SiteContentService::SPMB_YEAR] ?? null,
+                'Status pendaftaran' => $cms[SiteContentService::SPMB_STATUS] ?? null,
+                'Gelombang' => $cms[SiteContentService::SPMB_WAVE] ?? null,
+                'Biaya pendaftaran' => $cms['spmb.fees.registration'] ?? null,
+                'WhatsApp panitia' => $cms['spmb.help.whatsapp'] ?? null,
+                'Email panitia' => $cms['spmb.help.email'] ?? null,
+            ]);
+            $requirements = $cms['spmb.requirements.items'] ?? null;
+            if (is_array($requirements)) {
+                $lines = [...$lines, ...$this->websiteFactLines([
+                    'Persyaratan' => implode('; ', array_filter($requirements, 'is_string')),
+                ])];
+            }
+            foreach (array_slice((array) ($cms['spmb.schedule.rows'] ?? []), 0, 20) as $wave) {
+                if (! is_object($wave) || ! is_string($wave->gelombang ?? null)) {
+                    continue;
+                }
+                $lines = [...$lines, ...$this->websiteFactLines([$wave->gelombang => implode(' | ', array_filter([
+                    $wave->date ?? null, $wave->status ?? null, $wave->quota ?? null, $wave->discount ?? null,
+                ], 'is_string'))])];
+            }
+            foreach (array_slice((array) ($cms['spmb.workflow.steps'] ?? []), 0, 12) as $step) {
+                if (is_object($step) && is_string($step->title ?? null)) {
+                    $lines = [...$lines, ...$this->websiteFactLines(['Langkah '.$step->title => $step->desc ?? null])];
+                }
+            }
+
+            if ($lines !== []) {
+                return "Informasi SPMB resmi dari website:\n".implode("\n", $lines)."\nLihat halaman SPMB untuk rincian selengkapnya.";
+            }
         }
 
         $spmbItems = Spmb::where('is_active', true)->orderByDesc('start_date')->get();
@@ -718,8 +790,7 @@ class ChatbotService
         $newsTriggers = ['berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event'];
         $isExplicit = $this->containsAny($cleanQuery, $newsTriggers);
 
-        $query = News::whereNotNull('published_at')
-            ->where('published_at', '<=', now());
+        $query = News::published();
 
         if (! $isExplicit && ! empty($keywords)) {
             $query->where(function (Builder $q) use ($keywords) {
@@ -732,14 +803,14 @@ class ChatbotService
             return null;
         }
 
-        $items = $query->orderByDesc('published_at')->limit(5)->get();
+        $items = $query->orderByDesc('published_at')->orderByDesc('created_at')->limit(5)->get();
         if ($items->isEmpty()) {
             return null;
         }
 
         $entries = [];
         foreach ($items as $item) {
-            $date = $item->published_at?->format('d M Y') ?? '-';
+            $date = ($item->published_at ?? $item->created_at)?->format('d M Y') ?? '-';
             $excerpt = Str::limit(strip_tags($item->content), 350);
             $entries[] = "- [{$date}] {$item->title}: {$excerpt}";
         }

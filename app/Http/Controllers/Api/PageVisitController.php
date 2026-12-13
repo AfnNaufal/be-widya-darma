@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\News;
 use App\Models\PageVisit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -21,12 +22,18 @@ class PageVisitController extends Controller
         ]);
 
         $normalizedPath = '/'.ltrim(trim($validated['page_path']), '/');
+        $newsId = $validated['news_id'] ?? null;
+        if (preg_match('~^/(?:publikasi|berita|kegiatan)/([a-zA-Z0-9_-]+)$~D', $normalizedPath, $article)) {
+            $newsId = News::published()->where('slug', $article[1])->value('news_id');
+            abort_if($newsId === null, 404);
+        }
+
         $rawIdentifier = $validated['visitor_id']
             ?? (($request->ip() ?? 'unknown').'|'.($request->userAgent() ?? 'none'));
         $visitorHash = hash('sha256', $rawIdentifier);
 
         $visit = PageVisit::create([
-            'news_id' => $validated['news_id'] ?? null,
+            'news_id' => $newsId,
             'page_path' => $normalizedPath,
             'visitor_hash' => $visitorHash,
             'visited_at' => now(),

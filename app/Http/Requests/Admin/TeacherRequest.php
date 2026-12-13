@@ -18,7 +18,7 @@ class TeacherRequest extends AdminRequest
             'subject' => ['nullable', 'string', 'max:255'],
             'nip' => ['nullable', 'string', 'max:50'],
             'nuptk' => ['nullable', 'string', 'max:50'],
-            'email' => [$this->requiredOnCreate(), 'email', 'max:255'],
+            'email' => ['nullable', 'email', 'max:255'],
             'phone' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:255'],
             'image' => ['nullable'],

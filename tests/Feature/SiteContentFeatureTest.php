@@ -144,6 +144,76 @@ class SiteContentFeatureTest extends TestCase
         $this->assertStringNotContainsString('Teks halaman depan', $context);
     }
 
+    public function test_spmb_updates_are_available_to_visitors_dashboard_and_ai(): void
+    {
+        $admin = $this->authenticateAdmin();
+        $admin->spmb()->create([
+            'academic_year' => '2026/2027',
+            'start_date' => '2026-07-01',
+            'end_date' => '2027-07-01',
+            'description' => 'Informasi periode lama.',
+            'is_active' => true,
+        ]);
+
+        $entries = [
+            'spmb.period.year' => '2028/2029',
+            'spmb.period.status' => 'Ditutup',
+            'spmb.hero.customTitle' => 'Penerimaan Tahun Ajaran Baru',
+            'spmb.fees.registration' => 'Rp 125.000',
+            'spmb.help.email' => 'panitia@example.test',
+            'spmb.requirements.items' => ['Syarat terbaru'],
+            'spmb.schedule.rows' => [[
+                'gelombang' => 'Gelombang 1', 'date' => '1 Juni 2028',
+                'status' => 'Ditutup', 'quota' => '', 'discount' => '',
+            ]],
+            'spmb.workflow.steps' => [['title' => 'Langkah terbaru', 'desc' => 'Siapkan berkas.']],
+            'spmb.documents.brochure' => '/storage/site-content/brosur.webp',
+            'spmb.documents.url' => '/documents/contoh.pdf',
+        ];
+
+        $this->putJson('/api/admin/site-content', ['entries' => $entries])->assertOk();
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => $entries]);
+        $this->getJson('/api/admin/dashboard/stats')->assertOk()
+            ->assertJsonPath('data.spmb.is_active', false)
+            ->assertJsonPath('data.spmb.active_academic_year', '2028/2029');
+
+        $source = app(ChatbotService::class)->searchWebsiteContent('Berapa biaya dan jadwal SPMB?');
+        $this->assertStringContainsString('Ditutup', $source['official_fallback']);
+        $this->assertStringContainsString('Rp 125.000', $source['context']);
+        $this->assertStringContainsString('1 Juni 2028', $source['context']);
+        $this->assertStringNotContainsString('Informasi periode lama.', $source['context']);
+    }
+
+    public function test_teacher_can_be_created_without_a_contact_email(): void
+    {
+        $this->authenticateAdmin();
+        $teacher = $this->postJson('/api/admin/teachers', [
+            'name' => 'Nama Guru',
+            'code' => 'NG',
+        ])->assertCreated()->json('data');
+
+        $this->assertDatabaseHas('teachers', ['teacher_id' => $teacher['teacher_id'], 'email' => null]);
+        $this->getJson('/api/teachers/'.$teacher['teacher_id'])->assertOk()->assertJsonPath('data.code', 'NG')
+            ->assertJsonMissingPath('data.email');
+    }
+
+    public function test_article_visit_is_recorded_by_the_page_tracker_once(): void
+    {
+        $news = $this->authenticateAdmin()->news()->create([
+            'title' => 'Kegiatan Sekolah', 'slug' => 'kegiatan-sekolah', 'content' => 'Isi kegiatan.',
+            'status' => 'Terbit', 'published_at' => now(),
+        ]);
+
+        $this->getJson('/api/news/kegiatan-sekolah')->assertOk();
+        $this->assertDatabaseCount('page_visits', 0);
+        $this->postJson('/api/visits', [
+            'page_path' => '/publikasi/kegiatan-sekolah',
+            'visitor_id' => 'browser-uji',
+        ])->assertCreated()->assertJsonPath('data.news_id', $news->getKey());
+        $this->getJson('/api/news/kegiatan-sekolah')->assertOk()->assertJsonPath('data.visits_count', 1);
+        $this->assertDatabaseCount('page_visits', 1);
+    }
+
     public function test_admin_can_upload_and_visitors_can_download_a_pdf(): void
     {
         $this->authenticateAdmin();
