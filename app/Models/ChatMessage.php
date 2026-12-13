@@ -17,6 +17,7 @@ class ChatMessage extends Model
     protected $fillable = [
         'session_id',
         'kb_id',
+        'reply_to_message_id',
         'sender',
         'message',
         'topic',

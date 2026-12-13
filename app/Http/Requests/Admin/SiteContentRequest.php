@@ -64,8 +64,39 @@ class SiteContentRequest extends FormRequest
                         return;
                     }
                 }
+
+                $announcement = $entries['announcement.popup'] ?? null;
+                if ($announcement !== null && ! $this->validAnnouncement($announcement)) {
+                    $validator->errors()->add('entries', 'Pengaturan pengumuman tidak valid. Periksa gambar, tautan, dan statusnya.');
+                }
             },
         ];
+    }
+
+    private function validAnnouncement(mixed $value): bool
+    {
+        if (! $value instanceof stdClass
+            || ! is_bool($value->enabled ?? null)
+            || ! is_string($value->image ?? null)
+            || ! is_string($value->link ?? null)
+            || ! is_string($value->description ?? null)) {
+            return false;
+        }
+
+        $image = $value->image;
+        $link = $value->link;
+        $validLink = $link === '' || (
+            ! preg_match('/[\x00-\x20\\\\]/', $link)
+            && (preg_match('~^/(?!/)~', $link)
+                || (preg_match('~^https?://~i', $link) && filter_var($link, FILTER_VALIDATE_URL)))
+        );
+
+        return mb_strlen($value->description) <= 300
+            && strlen($link) <= 2048
+            && $validLink
+            && ($image !== ''
+                ? preg_match('~^/storage/announcements/[a-z0-9-]+\.webp$~iD', $image) === 1
+                : ! $value->enabled);
     }
 
     private function validKey(int|string $key): bool

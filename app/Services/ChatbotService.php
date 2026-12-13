@@ -71,7 +71,6 @@ class ChatbotService
      *
      * @return array{
      *     session_id: int,
-     *     visitor_token: string,
      *     user_message: string,
      *     bot_response: string,
      *     kb_id: ?int,
@@ -82,17 +81,11 @@ class ChatbotService
      *     created_at: mixed
      * }
      */
-    public function handleQuestion(string $visitorToken, string $userMessageText): array
+    public function handleQuestion(ChatSession $session, string $userMessageText): array
     {
         $this->validateInput($userMessageText);
 
         $sanitizedText = $this->sanitize($userMessageText);
-
-        // 1. Ambil atau buat sesi percakapan anonim pengunjung
-        $session = ChatSession::firstOrCreate(
-            ['visitor_token' => $visitorToken],
-            ['started_at' => now()]
-        );
 
         // 2. Simpan pesan pengguna ke riwayat
         $userMessage = ChatMessage::create([
@@ -172,6 +165,7 @@ class ChatbotService
         // 7. Simpan jawaban bot ke database
         $botMessage = ChatMessage::create([
             'session_id' => $session->session_id,
+            'reply_to_message_id' => $userMessage->message_id,
             'kb_id' => $kbId,
             'sender' => 'bot',
             'message' => $botResponseText,
@@ -183,7 +177,6 @@ class ChatbotService
 
         return [
             'session_id' => $session->session_id,
-            'visitor_token' => $visitorToken,
             'user_message' => $sanitizedText,
             'bot_response' => $botResponseText,
             'answer' => $botResponseText,
@@ -194,16 +187,6 @@ class ChatbotService
             'tokens_used' => $tokensUsed,
             'created_at' => $botMessage->created_at,
         ];
-    }
-
-    /**
-     * Alias kompatibilitas dengan pemanggil lama.
-     *
-     * @return array<string, mixed>
-     */
-    public function processMessage(string $visitorToken, string $userMessageText): array
-    {
-        return $this->handleQuestion($visitorToken, $userMessageText);
     }
 
     /**
@@ -301,15 +284,19 @@ class ChatbotService
      */
     protected function isGreetingOnly(string $query): bool
     {
-        $clean = trim(preg_replace('/[^a-zA-Z\s]/', '', strtolower($query)) ?? '');
-        $words = array_filter(explode(' ', $clean));
+        $words = preg_split('/\s+/', trim(strtolower($query), " \t\n\r!?., "), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         if (count($words) === 0 || count($words) > 3) {
             return false;
         }
 
         foreach ($words as $word) {
-            if (! in_array($word, ['halo', 'hai', 'hello', 'hey', 'pagi', 'siang', 'sore', 'malam', 'assalamualaikum', 'permisi', 'selamat'])) {
+            $word = rtrim($word, '!?.,');
+            if (preg_match('/^(?:halo+|hai+|hello+|hey+|hei+)$/', $word) === 1) {
+                continue;
+            }
+
+            if (! in_array($word, ['pagi', 'siang', 'sore', 'malam', 'assalamualaikum', "assalamu'alaikum", 'permisi', 'selamat'], true)) {
                 return false;
             }
         }

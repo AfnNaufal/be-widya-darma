@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\Admin\AuthController as AdminAuthController;
+use App\Http\Controllers\Api\Admin\ChatHistoryController;
 use App\Http\Controllers\Api\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Api\Admin\DocumentController;
 use App\Http\Controllers\Api\Admin\ExtracurricularController as AdminExtracurricularController;
@@ -63,8 +64,10 @@ Route::post('/visits', [PageVisitController::class, 'store']);
 
 // AI Chatbot (Dilengkapi Rate Limiter 60 request / menit sesuai NFR-04)
 Route::prefix('chat')->middleware('throttle:chatbot')->group(function () {
+    Route::post('/session', [ChatController::class, 'start']);
     Route::post('/send', [ChatController::class, 'sendMessage']);
-    Route::get('/history/{visitor_token}', [ChatController::class, 'history']);
+    Route::get('/history', [ChatController::class, 'history']);
+    Route::delete('/session', [ChatController::class, 'end']);
 });
 
 /*
@@ -83,6 +86,7 @@ Route::prefix('admin')->group(function () {
         // Dashboard Summary & Chatbot Analytics (SRS FR-21, FR-22, FR-24)
         Route::get('/dashboard/stats', [AdminDashboardController::class, 'stats']);
         Route::get('/dashboard/chatbot-stats', [AdminDashboardController::class, 'chatbotStats']);
+        Route::get('/chat-history', [ChatHistoryController::class, 'index']);
 
         // Image Upload & WebP Compression
         Route::post('/upload', [AdminUploadController::class, 'store']);

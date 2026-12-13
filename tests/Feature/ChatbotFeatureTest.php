@@ -2,47 +2,65 @@
 
 namespace Tests\Feature;
 
+use App\Models\Admin;
 use App\Models\ChatSession;
 use App\Services\ChatbotService;
 use App\Services\GeminiService;
+use Database\Seeders\KnowledgeBaseSeeder;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Str;
 use Mockery\MockInterface;
 use Tests\TestCase;
 
 class ChatbotFeatureTest extends TestCase
 {
-    protected string $visitorToken = 'test-visitor-token-12345';
+    use LazilyRefreshDatabase {
+        refreshDatabase as private prepareTestDatabase;
+    }
 
-    protected function setUp(): void
+    public function refreshDatabase(): void
     {
-        parent::setUp();
+        config([
+            'database.default' => 'sqlite',
+            'database.connections.sqlite.url' => null,
+            'database.connections.sqlite.database' => ':memory:',
+        ]);
 
-        // Bersihkan session test jika ada
-        ChatSession::where('visitor_token', $this->visitorToken)->delete();
+        $this->prepareTestDatabase();
+    }
+
+    private function newToken(): string
+    {
+        return $this->postJson('/api/chat/session')->assertCreated()->json('data.token');
+    }
+
+    private function seedKnowledge(): void
+    {
+        Admin::create(['name' => 'Admin uji', 'email' => 'knowledge@example.test', 'password' => Str::random(36)]);
+        $this->seed(KnowledgeBaseSeeder::class);
     }
 
     public function test_fails_when_input_is_invalid(): void
     {
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => '',
             'message' => '',
         ]);
 
         $response->assertStatus(422)
-            ->assertJsonValidationErrors(['visitor_token', 'message']);
+            ->assertJsonValidationErrors(['message']);
     }
 
     public function test_greeting_is_answered_directly_without_llm(): void
     {
+        $token = $this->newToken();
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => $this->visitorToken,
             'message' => 'Halo selamat pagi',
-        ]);
+        ], ['Authorization' => 'Bearer '.$token]);
 
         $response->assertStatus(200)
             ->assertJson([
                 'success' => true,
                 'data' => [
-                    'visitor_token' => $this->visitorToken,
                     'topic' => 'greeting',
                     'is_answered' => true,
                     'tokens_used' => 0,
@@ -51,22 +69,21 @@ class ChatbotFeatureTest extends TestCase
             ]);
 
         $this->assertDatabaseHas('chat_sessions', [
-            'visitor_token' => $this->visitorToken,
+            'visitor_token' => hash('sha256', $token),
         ]);
     }
 
     public function test_out_of_scope_question_is_rejected_politely_by_rule_base(): void
     {
+        $token = $this->newToken();
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => $this->visitorToken,
             'message' => 'Bagaimana resep cara membuat rendang sapi padang yang empuk?',
-        ]);
+        ], ['Authorization' => 'Bearer '.$token]);
 
         $response->assertStatus(200)
             ->assertJson([
                 'success' => true,
                 'data' => [
-                    'visitor_token' => $this->visitorToken,
                     'topic' => 'out_of_scope',
                     'is_answered' => false,
                     'tokens_used' => 0,
@@ -77,16 +94,15 @@ class ChatbotFeatureTest extends TestCase
 
     public function test_school_question_without_kb_returns_polite_fallback_without_llm(): void
     {
+        $token = $this->newToken();
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => $this->visitorToken,
             'message' => 'Apakah di SMA Widya Darma ada laboratorium astronomi roket antariksa?',
-        ]);
+        ], ['Authorization' => 'Bearer '.$token]);
 
         $response->assertStatus(200)
             ->assertJson([
                 'success' => true,
                 'data' => [
-                    'visitor_token' => $this->visitorToken,
                     'topic' => 'unknown',
                     'is_answered' => false,
                     'tokens_used' => 0,
@@ -97,6 +113,7 @@ class ChatbotFeatureTest extends TestCase
 
     public function test_school_question_with_kb_calls_gemini_service(): void
     {
+        $this->seedKnowledge();
         $this->mock(GeminiService::class, function (MockInterface $mock) {
             $mock->shouldReceive('generateAnswer')
                 ->once()
@@ -108,16 +125,15 @@ class ChatbotFeatureTest extends TestCase
                 ]);
         });
 
+        $token = $this->newToken();
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => $this->visitorToken,
             'message' => 'Apa saja ekstrakurikuler yang ada di SMA Widya Darma?',
-        ]);
+        ], ['Authorization' => 'Bearer '.$token]);
 
         $response->assertStatus(200)
             ->assertJson([
                 'success' => true,
                 'data' => [
-                    'visitor_token' => $this->visitorToken,
                     'topic' => 'ekskul',
                     'is_answered' => true,
                     'tokens_used' => 85,
@@ -134,43 +150,79 @@ class ChatbotFeatureTest extends TestCase
 
     public function test_can_retrieve_chat_history(): void
     {
-        // Kirim sapaan dulu
-        $this->postJson('/api/chat/send', [
-            'visitor_token' => $this->visitorToken,
-            'message' => 'Halo',
+        $first = $this->newToken();
+        $second = $this->newToken();
+        $this->postJson('/api/chat/send', ['message' => 'Halo'], ['Authorization' => 'Bearer '.$first])->assertOk();
+
+        $this->getJson('/api/chat/history', ['Authorization' => 'Bearer '.$first])
+            ->assertOk()
+            ->assertJsonPath('data.messages.0.message', 'Halo')
+            ->assertJsonCount(2, 'data.messages');
+
+        $this->getJson('/api/chat/history?visitor_token='.$first, ['Authorization' => 'Bearer '.$second])
+            ->assertOk()->assertJsonCount(0, 'data.messages');
+        $this->getJson('/api/chat/history/'.$first)->assertNotFound();
+    }
+
+    public function test_chat_session_expires_after_thirty_idle_minutes(): void
+    {
+        $token = $this->newToken();
+        $headers = ['Authorization' => 'Bearer '.$token];
+        $this->travel(20)->minutes();
+        $this->postJson('/api/chat/send', ['message' => 'Halo'], $headers)->assertOk();
+        $this->travel(29)->minutes();
+        $this->getJson('/api/chat/history', $headers)->assertOk();
+        $this->travel(1)->minutes();
+        $this->getJson('/api/chat/history', $headers)->assertGone();
+        $this->postJson('/api/chat/send', ['message' => 'Halo'], $headers)->assertGone();
+    }
+
+    public function test_closed_chat_cannot_be_reopened_but_admin_can_review_questions(): void
+    {
+        foreach (['Halo?', 'HALO'] as $message) {
+            $token = $this->newToken();
+            $headers = ['Authorization' => 'Bearer '.$token];
+            $this->postJson('/api/chat/send', ['message' => $message], $headers)->assertOk();
+            $this->deleteJson('/api/chat/session', [], $headers)->assertOk();
+            $this->getJson('/api/chat/history', $headers)->assertGone();
+        }
+
+        $legacy = ChatSession::create(['visitor_token' => 'legacy-token', 'started_at' => now()]);
+        $legacy->messages()->create(['sender' => 'user', 'message' => 'Pertanyaan lama']);
+        $legacy->messages()->create(['sender' => 'bot', 'message' => 'Jawaban lama']);
+
+        $this->getJson('/api/admin/chat-history')->assertUnauthorized();
+        $adminToken = Str::random(64);
+        Admin::create([
+            'name' => 'Admin riwayat',
+            'email' => 'riwayat@example.test',
+            'password' => Str::random(36),
+            'api_token' => hash('sha256', $adminToken),
+            'api_token_expires_at' => now()->addHour(),
         ]);
 
-        $response = $this->getJson("/api/chat/history/{$this->visitorToken}");
-
-        $response->assertStatus(200)
-            ->assertJson([
-                'success' => true,
-            ])
-            ->assertJsonStructure([
-                'success',
-                'data' => [
-                    'session_id',
-                    'visitor_token',
-                    'messages',
-                ],
-            ]);
+        $this->getJson('/api/admin/chat-history', ['Authorization' => 'Bearer '.$adminToken])
+            ->assertOk()
+            ->assertJsonPath('data.popular.0.total', 2)
+            ->assertJsonPath('data.history.data.0.answer', 'Jawaban lama')
+            ->assertJsonPath('data.history.data.1.question', 'HALO')
+            ->assertJsonMissingPath('data.history.data.1.visitor_token');
     }
 
     public function test_rate_limiter_blocks_excessive_requests(): void
     {
-        $customToken = 'spam-test-token-999';
+        $token = $this->newToken();
+        $headers = ['Authorization' => 'Bearer '.$token];
 
-        for ($i = 0; $i < 60; $i++) {
+        for ($i = 0; $i < 59; $i++) {
             $this->postJson('/api/chat/send', [
-                'visitor_token' => $customToken,
                 'message' => 'Halo',
-            ]);
+            ], $headers)->assertOk();
         }
 
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => $customToken,
             'message' => 'Halo',
-        ]);
+        ], $headers);
 
         $response->assertStatus(429)
             ->assertJson([
@@ -184,16 +236,14 @@ class ChatbotFeatureTest extends TestCase
         // Simulasi serangan: 60 token berbeda dari IP yang sama
         for ($i = 0; $i < 60; $i++) {
             $this->postJson('/api/chat/send', [
-                'visitor_token' => 'spoofed-token-'.$i,
                 'message' => 'Halo',
-            ]);
+            ], ['Authorization' => 'Bearer '.hash('sha256', "test-$i")])->assertGone();
         }
 
         // Request ke-61 dengan token baru tetap wajib terblokir karena terikat ke IP
         $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => 'spoofed-token-brand-new',
             'message' => 'Halo',
-        ]);
+        ], ['Authorization' => 'Bearer '.hash('sha256', 'another-test')]);
 
         $response->assertStatus(429)
             ->assertJson([
@@ -203,22 +253,9 @@ class ChatbotFeatureTest extends TestCase
 
     public function test_rejects_invalid_visitor_token_format(): void
     {
-        // Token mengandung spasi dan simbol berbahaya
-        $response = $this->postJson('/api/chat/send', [
-            'visitor_token' => 'invalid token with spaces <script>',
-            'message' => 'Halo',
-        ]);
-
-        $response->assertStatus(422)
-            ->assertJsonValidationErrors(['visitor_token']);
-
-        // Test pada endpoint history
-        $historyResponse = $this->getJson('/api/chat/history/invalid%20token%20spaces');
-        $historyResponse->assertStatus(422)
-            ->assertJson([
-                'success' => false,
-                'message' => 'Format visitor_token tidak valid.',
-            ]);
+        $invalid = ['Authorization' => 'Bearer invalid-token'];
+        $this->postJson('/api/chat/send', ['message' => 'Halo'], $invalid)->assertGone();
+        $this->getJson('/api/chat/history', $invalid)->assertGone();
     }
 
     public function test_sanitizer_masks_sensitive_nik_and_phone_numbers(): void
@@ -252,15 +289,15 @@ class ChatbotFeatureTest extends TestCase
             $this->markTestSkipped('Gemini API key is not set.');
         }
 
-        $service = app(ChatbotService::class);
-        $result = $service->handleQuestion('live-test-visitor-token', 'Apa visi dan misi SMA Widya Darma?');
+        $this->seedKnowledge();
+        $token = $this->newToken();
+        $result = $this->postJson('/api/chat/send', ['message' => 'Apa visi dan misi SMA Widya Darma?'],
+            ['Authorization' => 'Bearer '.$token])->assertOk()->json('data');
 
         $this->assertTrue($result['is_answered']);
         $this->assertEquals('visi_misi', $result['topic']);
         $this->assertNotEmpty($result['bot_response']);
         $this->assertGreaterThan(0, $result['tokens_used']);
 
-        // Bersihkan sesi live test
-        ChatSession::where('visitor_token', 'live-test-visitor-token')->delete();
     }
 }

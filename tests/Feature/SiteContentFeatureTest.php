@@ -75,6 +75,25 @@ class SiteContentFeatureTest extends TestCase
         $this->assertDatabaseMissing('site_content', ['key' => 'home.title']);
     }
 
+    public function test_admin_can_publish_and_disable_an_announcement(): void
+    {
+        $this->authenticateAdmin();
+        $key = 'announcement.popup';
+        $announcement = ['enabled' => true, 'image' => '', 'link' => '/spmb', 'description' => 'Pendaftaran'];
+
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => $announcement]])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('entries');
+
+        $announcement['image'] = '/storage/announcements/banner.webp';
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => $announcement]])->assertOk();
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => [$key => $announcement]]);
+
+        $announcement['enabled'] = false;
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => $announcement]])->assertOk();
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => [$key => $announcement]]);
+    }
+
     public function test_dashboard_spmb_summary_uses_the_edited_period_before_legacy_data(): void
     {
         $admin = $this->authenticateAdmin();

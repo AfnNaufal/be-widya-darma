@@ -7,76 +7,102 @@ use App\Models\ChatSession;
 use App\Services\ChatbotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class ChatController extends Controller
 {
-    public function __construct(
-        protected ChatbotService $chatbotService
-    ) {}
+    public function __construct(private readonly ChatbotService $chatbotService) {}
 
-    /**
-     * Mengirim pesan dari pengunjung ke AI Chatbot.
-     * Mendukung field 'message' maupun 'question' (sesuai frontend SchoolChat.tsx).
-     */
-    public function sendMessage(Request $request): JsonResponse
+    public function start(): JsonResponse
     {
-        $hasQuestionField = $request->has('question') && ! $request->has('message');
-
-        if ($hasQuestionField) {
-            $request->merge(['message' => $request->input('question')]);
-        }
-
-        $validated = $request->validate([
-            'visitor_token' => ['sometimes', 'required', 'string', 'max:100', 'regex:/^[a-zA-Z0-9_\-]+$/'],
-            'message' => ['required', 'string', 'max:2000'],
+        $token = bin2hex(random_bytes(32));
+        $now = now();
+        $session = ChatSession::create([
+            'visitor_token' => hash('sha256', $token),
+            'started_at' => $now,
+            'last_activity_at' => $now,
         ]);
 
-        $visitorToken = $validated['visitor_token']
-            ?? substr(hash('sha256', ($request->ip() ?? 'guest').'|'.($request->userAgent() ?? 'web')), 0, 32);
-
-        $response = $this->chatbotService->processMessage(
-            $visitorToken,
-            $validated['message']
-        );
-
-        return response()->json([
-            'success' => true,
-            'data' => $response,
-        ]);
+        return $this->respond(['token' => $token, 'expires_at' => $session->expiresAt()], 201);
     }
 
-    /**
-     * Mengambil riwayat obrolan berdasarkan visitor_token.
-     */
-    public function history(string $visitorToken): JsonResponse
+    public function sendMessage(Request $request): JsonResponse
     {
-        if (! preg_match('/^[a-zA-Z0-9_\-]+$/', $visitorToken) || strlen($visitorToken) > 100) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Format visitor_token tidak valid.',
-            ], 422);
+        if ($request->has('question') && ! $request->has('message')) {
+            $request->merge(['message' => $request->input('question')]);
         }
-
-        $session = ChatSession::where('visitor_token', $visitorToken)
-            ->with(['messages' => function ($query) {
-                $query->with('knowledgeBase:kb_id,title,category')
-                    ->orderBy('created_at', 'asc');
-            }])
-            ->first();
-
+        $validated = $request->validate(['message' => ['required', 'string', 'max:2000']]);
+        $session = $this->activeSession($request, touch: true);
         if (! $session) {
-            return response()->json([
-                'success' => true,
-                'data' => [
-                    'visitor_token' => $visitorToken,
-                    'messages' => [],
-                ],
-            ]);
+            return $this->expired();
         }
 
+        $data = $this->chatbotService->handleQuestion($session, $validated['message']);
+
+        return $this->respond([...$data, 'expires_at' => $session->expiresAt()]);
+    }
+
+    public function history(Request $request): JsonResponse
+    {
+        $session = $this->activeSession($request);
+        if (! $session) {
+            return $this->expired();
+        }
+
+        $messages = $session->messages()->orderByDesc('message_id')->limit(100)
+            ->get(['message_id', 'sender', 'message', 'reply_to_message_id'])->reverse()->values();
+
+        return $this->respond(['messages' => $messages, 'expires_at' => $session->expiresAt()]);
+    }
+
+    public function end(Request $request): JsonResponse
+    {
+        $this->activeSession($request, close: true);
+
+        return $this->respond([]);
+    }
+
+    private function activeSession(Request $request, bool $touch = false, bool $close = false): ?ChatSession
+    {
+        $token = $request->bearerToken();
+        if (! is_string($token) || ! preg_match('/^[a-f0-9]{64}$/D', $token)) {
+            return null;
+        }
+
+        return DB::transaction(function () use ($token, $touch, $close) {
+            $session = ChatSession::where('visitor_token', hash('sha256', $token))
+                ->whereNotNull('last_activity_at')->lockForUpdate()->first();
+            if (! $session || $session->ended_at) {
+                return null;
+            }
+
+            $now = now();
+            if ($session->expiresAt()->lte($now)) {
+                $session->update(['ended_at' => $session->expiresAt()]);
+
+                return null;
+            }
+
+            if ($close) {
+                $session->update(['ended_at' => $now]);
+            } elseif ($touch) {
+                $session->update(['last_activity_at' => $now]);
+            }
+
+            return $session;
+        }, attempts: 3);
+    }
+
+    private function respond(array $data, int $status = 200): JsonResponse
+    {
+        return response()->json(['success' => true, 'data' => $data], $status, ['Cache-Control' => 'no-store']);
+    }
+
+    private function expired(): JsonResponse
+    {
         return response()->json([
-            'success' => true,
-            'data' => $session,
-        ]);
+            'success' => false,
+            'message' => 'Sesi percakapan telah berakhir.',
+        ], 410, ['Cache-Control' => 'no-store']);
     }
 }
