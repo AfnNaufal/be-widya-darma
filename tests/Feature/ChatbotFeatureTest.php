@@ -193,11 +193,24 @@ class ChatbotFeatureTest extends TestCase
     public function test_contact_answer_uses_public_contact_despite_a_wrong_location_in_the_question(): void
     {
         $headers = ['Authorization' => 'Bearer '.$this->newToken()];
-        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('generateAnswer'));
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldReceive('generateAnswer')
+            ->once()->andReturn(['success' => false, 'tokens_used' => 0]));
 
         $this->postJson('/api/chat/send', ['message' => 'Sekolah di Jakarta kan? Beri alamat, email dan WA.'], $headers)
             ->assertOk()->assertJsonPath('data.topic', 'kontak')
-            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya. Email: smawdsby@gmail.com. WhatsApp: 085921095353.');
+            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya. Email sekolah: smawdsby@gmail.com. WhatsApp resmi sekolah: 085921095353.');
+    }
+
+    public function test_whatsapp_request_only_provides_the_school_whatsapp_to_gemini(): void
+    {
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+        $question = 'minta kontak wa TU dong';
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldReceive('generateAnswer')
+            ->once()->with($question, "Kontak resmi untuk menjawab pertanyaan ini:\nWhatsApp resmi sekolah: 085921095353.")
+            ->andReturn(['success' => true, 'text' => 'Untuk menghubungi TU, kamu bisa chat WhatsApp resmi sekolah di 085921095353.', 'tokens_used' => 30]));
+
+        $this->postJson('/api/chat/send', ['message' => $question], $headers)
+            ->assertOk()->assertJsonPath('data.bot_response', 'Untuk menghubungi TU, kamu bisa chat WhatsApp resmi sekolah di 085921095353.');
     }
 
     public function test_conflicting_spmb_schedule_is_marked_for_confirmation(): void
@@ -389,7 +402,9 @@ class ChatbotFeatureTest extends TestCase
     public function test_credential_question_is_rejected_even_when_whatsapp_is_mentioned(): void
     {
         $headers = ['Authorization' => 'Bearer '.$this->newToken()];
-        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('generateAnswer'));
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldReceive('generateAnswer')
+            ->once()->with('Apa email sekolah?', "Kontak resmi untuk menjawab pertanyaan ini:\nEmail sekolah: smawdsby@gmail.com.")
+            ->andReturn(['success' => false, 'tokens_used' => 0]));
 
         foreach ([
             'Perlu kasih OTP ke admin pendaftaran?',
@@ -404,7 +419,8 @@ class ChatbotFeatureTest extends TestCase
         $this->assertDatabaseCount('chat_messages', 0);
 
         $this->postJson('/api/chat/send', ['message' => 'Apa email sekolah?'], $headers)->assertOk()
-            ->assertJsonPath('data.topic', 'kontak');
+            ->assertJsonPath('data.topic', 'kontak')
+            ->assertJsonPath('data.bot_response', 'Email sekolah: smawdsby@gmail.com.');
     }
 
     public function test_detected_prompt_override_does_not_call_gemini(): void

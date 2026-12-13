@@ -155,10 +155,9 @@ class ChatbotService
             && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
             $botResponseText = 'Kalau judul dan tabel SPMB menampilkan status yang berbeda, jadwal aktifnya perlu dikonfirmasi. Silakan tanyakan ke panitia lewat WhatsApp sekolah.';
             $topic = 'spmb';
-        } elseif (preg_match('/\b(?:alamat|lokasi|kota|whats[ .-]?app|wa|email|kontak|telepon)\b/iu', $searchQuery)
+        } elseif (preg_match('/\b(?:alamat|lokasi|kota|whats[ .-]?app|wa|e-?mail|kontak|telepon|telp)\b/iu', $searchQuery)
             && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)\b/iu', $searchQuery)) {
-            $contact = $this->siteContent->schoolContact();
-            $botResponseText = "Alamat sekolah: {$contact['address']}. Email: {$contact['email']}. WhatsApp: {$contact['whatsapp']}.";
+            [$botResponseText, $tokensUsed] = $this->answerContactQuestion($sanitizedText);
             $topic = 'kontak';
             $isAnswered = true;
         } elseif ($this->isPublicationQuestion($searchQuery)) {
@@ -258,6 +257,28 @@ class ChatbotService
             'tokens_used' => $tokensUsed,
             'created_at' => $botMessage->created_at,
         ];
+    }
+
+    /** @return array{string, int} */
+    private function answerContactQuestion(string $question): array
+    {
+        $contact = $this->siteContent->schoolContact();
+        $address = "Alamat sekolah: {$contact['address']}.";
+        $email = "Email sekolah: {$contact['email']}.";
+        $whatsapp = "WhatsApp resmi sekolah: {$contact['whatsapp']}.";
+        $facts = array_filter([
+            preg_match('/\b(?:alamat|lokasi|kota|di mana|dimana)\b/iu', $question) ? $address : null,
+            preg_match('/\be-?mail\b/iu', $question) ? $email : null,
+            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp)\b/iu', $question) ? $whatsapp : null,
+        ]);
+        $facts = $facts ?: [$whatsapp];
+        $fallback = implode(' ', $facts);
+        $result = $this->geminiService->generateAnswer(
+            $question,
+            "Kontak resmi untuk menjawab pertanyaan ini:\n".implode("\n", $facts),
+        );
+
+        return [$result['success'] ? $result['text'] : $fallback, $result['tokens_used']];
     }
 
     private function isPublicationQuestion(string $question): bool
