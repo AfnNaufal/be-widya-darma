@@ -285,13 +285,10 @@ class ChatbotFeatureTest extends TestCase
         $this->assertStringNotContainsString('</context>', $sanitized);
     }
 
-    public function test_achievement_cards_only_include_three_published_achievements_and_restore_from_history(): void
+    public function test_gemini_selects_one_article_from_published_catalog_and_card_restores_from_history(): void
     {
         $admin = Admin::create(['name' => 'Admin uji', 'email' => 'achievements@example.test', 'password' => Str::random(36)]);
         $token = $this->newToken();
-        $this->mock(GeminiService::class, function (MockInterface $mock) {
-            $mock->shouldReceive('generateAnswer')->once()->andReturn(['success' => false, 'text' => '', 'tokens_used' => 0]);
-        });
         $attributes = ['admin_id' => $admin->admin_id, 'content' => 'Prestasi resmi siswa.', 'status' => 'Terbit'];
 
         foreach ([4, 3, 2, 1] as $age) {
@@ -306,13 +303,32 @@ class ChatbotFeatureTest extends TestCase
         News::create(['status' => 'Draft'] + $attributes + ['title' => 'Prestasi draf', 'slug' => 'prestasi-draf', 'category' => 'Prestasi', 'published_at' => now()]);
         News::create($attributes + ['title' => 'Prestasi terjadwal', 'slug' => 'prestasi-terjadwal', 'category' => 'Prestasi', 'published_at' => now()->addDay()]);
 
-        $sent = $this->withToken($token)->postJson('/api/chat/send', ['message' => 'Prestasi di sekolah akhir ini apa aja?']);
+        $selectedId = News::where('slug', 'prestasi-4')->value('news_id');
+        $this->mock(GeminiService::class, function (MockInterface $mock) use ($selectedId) {
+            $mock->shouldReceive('generateAnswer')->once()
+                ->withArgs(fn ($question, $context, $history, $selectPublications) => $selectPublications
+                    && str_contains($question, 'satu')
+                    && str_contains($context, 'Prestasi hari ke-4')
+                    && str_contains($context, 'Kegiatan lain')
+                    && ! str_contains($context, 'Prestasi draf')
+                    && ! str_contains($context, 'Prestasi terjadwal'))
+                ->andReturn([
+                    'success' => true,
+                    'text' => json_encode(['answer' => 'Ini prestasi hari ke-4.', 'publication_ids' => [$selectedId]]),
+                    'tokens_used' => 25,
+                ]);
+        });
 
-        $sent->assertOk()->assertJsonCount(3, 'data.publications');
-        $this->assertSame(['prestasi-1', 'prestasi-2', 'prestasi-3'], array_column($sent->json('data.publications'), 'slug'));
-        News::where('slug', 'prestasi-2')->update(['status' => 'Draft']);
+        $sent = $this->withToken($token)->postJson('/api/chat/send', ['message' => 'Bisa ceritakan satu prestasi dari empat hari yang lalu?']);
+
+        $sent->assertOk()->assertJsonCount(1, 'data.publications')
+            ->assertJsonPath('data.bot_response', 'Ini prestasi hari ke-4.')
+            ->assertJsonPath('data.publications.0.slug', 'prestasi-4');
+        $this->withToken($token)->getJson('/api/chat/history')->assertOk()
+            ->assertJsonPath('data.messages.1.publications.0.slug', 'prestasi-4');
+        News::where('slug', 'prestasi-4')->update(['status' => 'Draft']);
         $history = $this->withToken($token)->getJson('/api/chat/history')->assertOk();
-        $this->assertSame(['prestasi-1', 'prestasi-3'], array_column($history->json('data.messages.1.publications'), 'slug'));
+        $history->assertJsonCount(0, 'data.messages.1.publications');
     }
 
     public function test_chatbot_reads_from_website_content_when_not_in_knowledge_base(): void
@@ -336,9 +352,9 @@ class ChatbotFeatureTest extends TestCase
         ]);
 
         try {
-            $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $this->mock(GeminiService::class, function (MockInterface $mock) use ($news) {
                 $mock->shouldReceive('generateAnswer')
-                    ->twice()
+                    ->once()
                     ->withArgs(function (string $question, string $context) {
                         return str_contains($context, '[SUMBER 2: KONTEN WEBSITE PROFIL SEKOLAH]');
                     })
@@ -347,6 +363,15 @@ class ChatbotFeatureTest extends TestCase
                         'text' => 'Berikut informasi resmi dari konten website SMA Widya Darma.',
                         'tokens_used' => 60,
                         'error' => null,
+                    ]);
+                $mock->shouldReceive('generateAnswer')
+                    ->once()
+                    ->withArgs(fn ($question, $context, $history, $selectPublications) => $selectPublications
+                        && str_contains($context, 'Katalog publikasi resmi'))
+                    ->andReturn([
+                        'success' => true,
+                        'text' => json_encode(['answer' => $news->title, 'publication_ids' => [$news->news_id]]),
+                        'tokens_used' => 25,
                     ]);
             });
 

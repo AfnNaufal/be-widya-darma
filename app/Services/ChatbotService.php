@@ -122,28 +122,10 @@ class ChatbotService
             $topic = 'greeting';
             $isAnswered = true;
             $tokensUsed = 0;
-        } elseif ($categories = $this->publicationCategories($sanitizedText)) {
-            $query = News::published();
-            if ($categories !== ['*']) {
-                $query->whereIn('category', $categories);
-            }
-
-            $publications = $query->orderByDesc('published_at')->orderByDesc('created_at')
-                ->orderByDesc('news_id')->limit(3)->get();
+        } elseif ($this->isPublicationQuestion($sanitizedText)) {
             $topic = 'berita';
-            $botResponseText = 'Saya belum menemukan publikasi yang cocok di Galeri Kegiatan.';
-            if ($publications->isNotEmpty()) {
-                $isAnswered = true;
-                $context = $publications->map(fn (News $item) => $item->title.': '.Str::limit(strip_tags($item->content), 400))->implode("\n");
-                $result = $this->geminiService->generateAnswer(
-                    $sanitizedText,
-                    $this->buildCombinedContext(null, "Publikasi resmi Galeri Kegiatan:\n".$context),
-                );
-                $botResponseText = $result['success']
-                    ? $result['text']
-                    : 'Berikut publikasi terbaru yang saya temukan di Galeri Kegiatan.';
-                $tokensUsed = $result['tokens_used'];
-            }
+            [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText);
+            $isAnswered = $publications->isNotEmpty();
         } elseif (! $this->isSchoolTopic($sanitizedText)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
             $botResponseText = 'Mohon maaf, saya adalah asisten virtual resmi SMA Widya Darma. Saya hanya dapat melayani pertanyaan seputar SMA Widya Darma, seperti profil sekolah, pendaftaran murid baru (SPMB), program, ekstrakurikuler, fasilitas, dan kontak sekolah. Silakan ajukan pertanyaan terkait sekolah kami.';
@@ -226,19 +208,49 @@ class ChatbotService
         ];
     }
 
-    /** @return list<string> */
-    private function publicationCategories(string $question): array
+    private function isPublicationQuestion(string $question): bool
     {
-        if (preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question)) {
-            return [];
+        return preg_match('/\b(?:berita|kabar|publikasi|galeri kegiatan|prestasi|juara|medali|penghargaan|jurnal|karya|kegiatan terbaru|acara terbaru)\b/iu', $question) === 1
+            && preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question) !== 1;
+    }
+
+    /** @return array{string, Collection<int, News>, int} */
+    private function answerPublicationQuestion(string $question): array
+    {
+        $catalog = News::published()->orderByDesc('published_at')->orderByDesc('created_at')
+            ->orderByDesc('news_id')->limit(40)->get()->keyBy('news_id');
+        if ($catalog->isEmpty()) {
+            return ['Belum ada publikasi yang terbit di Galeri Kegiatan.', new Collection, 0];
         }
 
-        return match (true) {
-            preg_match('/\b(?:prestasi|juara|medali|penghargaan)\b/iu', $question) === 1 => ['Prestasi', 'Prestasi Akademik'],
-            preg_match('/\b(?:jurnal|karya)\b/iu', $question) === 1 => ['Jurnal', 'Karya', 'Jurnal Karya', 'Jurnal / Karya'],
-            preg_match('/\b(?:berita|kabar|publikasi|galeri kegiatan|kegiatan terbaru)\b/iu', $question) === 1 => ['*'],
-            default => [],
-        };
+        $entries = $catalog->map(fn (News $item) => [
+            'id' => $item->news_id,
+            'judul' => $item->title,
+            'kategori' => $item->category,
+            'waktu_terbit' => ($item->published_at ?? $item->created_at)?->toIso8601String(),
+            'tanggal_kegiatan' => $item->activity_date,
+            'isi' => Str::limit(Str::squish(strip_tags($item->content ?: $item->excerpt ?? '')), 600),
+        ])->values()->toJson(JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $result = $this->geminiService->generateAnswer(
+            $question,
+            $this->buildCombinedContext(null, "Katalog publikasi resmi Galeri Kegiatan:\n".$entries),
+            selectPublications: true,
+        );
+        $response = $result['success'] ? json_decode($result['text'], true) : null;
+        $ids = $response['publication_ids'] ?? null;
+        $answer = $response['answer'] ?? null;
+        if (! is_string($answer) || trim($answer) === '' || ! is_array($ids) || ! array_is_list($ids)
+            || count($ids) > 3 || collect($ids)->contains(fn ($id) => ! is_int($id) || ! $catalog->has($id))) {
+            return ['Saya belum bisa mencocokkan jawaban dengan publikasi. Kamu bisa melihat Galeri Kegiatan.', new Collection, $result['tokens_used']];
+        }
+
+        if ($ids === []) {
+            return ['Saya belum menemukan publikasi yang menjawab pertanyaan itu di Galeri Kegiatan.', new Collection, $result['tokens_used']];
+        }
+
+        $selected = new Collection(array_map(fn (int $id) => $catalog->get($id), array_values(array_unique($ids))));
+
+        return [$answer, $selected, $result['tokens_used']];
     }
 
     /** @return array{slug: string, title: string, category: string, description: string} */
