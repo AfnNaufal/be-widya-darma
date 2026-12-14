@@ -9,6 +9,7 @@ use App\Models\Teacher;
 use App\Services\ChatbotService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -48,19 +49,28 @@ class SiteContentFeatureTest extends TestCase
     public function test_editing_and_resetting_an_entry_preserves_other_content_and_json_types(): void
     {
         $this->authenticateAdmin();
-        $contacts = [['label' => 'Email', 'active' => false], ['label' => 'WhatsApp', 'active' => true]];
+        $photos = [['slot' => '1', 'image' => '/storage/gallery/foto.webp', 'alt' => '', 'position' => '50% 50%']];
 
         $this->putJson('/api/admin/site-content', [
-            'entries' => ['home.title' => 'Selamat datang', 'footer.links' => $contacts, 'home.description' => ''],
+            'entries' => [
+                'spmb.hero.customTitle' => 'Penerimaan Murid Baru',
+                'publikasi.collage.overrides' => $photos,
+                'publikasi.collage.layout' => ['42', ''],
+                'spmb.hero.subtitle' => '',
+            ],
         ])->assertOk();
-        $this->putJson('/api/admin/site-content', ['entries' => ['home.title' => null]])->assertOk();
+        $this->putJson('/api/admin/site-content', ['entries' => ['spmb.hero.customTitle' => null]])->assertOk();
 
         $response = $this->getJson('/api/site-content');
         $response->assertOk()->assertExactJson([
             'success' => true,
-            'data' => ['footer.links' => $contacts, 'home.description' => ''],
+            'data' => [
+                'publikasi.collage.overrides' => $photos,
+                'publikasi.collage.layout' => ['42', ''],
+                'spmb.hero.subtitle' => '',
+            ],
         ]);
-        $this->assertDatabaseMissing('site_content', ['key' => 'home.title']);
+        $this->assertDatabaseMissing('site_content', ['key' => 'spmb.hero.customTitle']);
     }
 
     public function test_invalid_content_map_is_rejected_without_saving_a_partial_update(): void
@@ -68,11 +78,36 @@ class SiteContentFeatureTest extends TestCase
         $this->authenticateAdmin();
 
         $response = $this->putJson('/api/admin/site-content', [
-            'entries' => ['home.title' => 'Tidak tersimpan', 'bad key' => 'Nilai'],
+            'entries' => ['spmb.period.year' => 'Tidak tersimpan', 'bad key' => 'Nilai'],
         ]);
 
         $response->assertUnprocessable()->assertJsonValidationErrors('entries');
-        $this->assertDatabaseMissing('site_content', ['key' => 'home.title']);
+        $this->assertDatabaseMissing('site_content', ['key' => 'spmb.period.year']);
+    }
+
+    public function test_legacy_static_content_is_hidden_and_cannot_be_overwritten_by_admin(): void
+    {
+        DB::table('site_content')->insert([
+            ['key' => 'home.hero.line1', 'value' => '"Judul lama"'],
+            ['key' => 'contact.email', 'value' => '"legacy@example.test"'],
+            ['key' => 'spmb.period.year', 'value' => '"2027/2028"'],
+        ]);
+        $expected = ['success' => true, 'data' => ['spmb.period.year' => '2027/2028']];
+
+        $this->getJson('/api/site-content')->assertOk()->assertExactJson($expected);
+        $this->authenticateAdmin();
+        $this->getJson('/api/admin/site-content')->assertOk()->assertExactJson($expected);
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'home.hero.line1' => 'Judul berbeda',
+            'spmb.period.year' => '2028/2029',
+        ]])->assertUnprocessable()->assertJsonValidationErrors('entries');
+        $this->assertDatabaseHas('site_content', ['key' => 'home.hero.line1', 'value' => '"Judul lama"']);
+        $this->assertDatabaseHas('site_content', ['key' => 'spmb.period.year', 'value' => '"2027/2028"']);
+
+        $contacts = new KnowledgeBase(['category' => 'kontak', 'title' => 'Email', 'content' => 'Kontak sekolah.']);
+        $context = app(ChatbotService::class)->buildContext($contacts);
+        $this->assertStringContainsString('smawdsby@gmail.com', $context);
+        $this->assertStringNotContainsString('legacy@example.test', $context);
     }
 
     public function test_admin_can_publish_and_disable_an_announcement(): void
@@ -132,16 +167,16 @@ class SiteContentFeatureTest extends TestCase
         $this->assertSame($original, $chatbot->buildContext($admissions));
         $this->putJson('/api/admin/site-content', ['entries' => [
             'spmb.period.year' => '2027/2028',
-            'contact.email' => 'sekolah@example.test',
-            'home.title' => 'Teks halaman depan',
+            'spmb.help.email' => 'panitia@example.test',
+            'publikasi.collage.layout' => ['42', ''],
         ]])->assertOk();
 
         $context = $chatbot->buildContext($admissions);
 
         $this->assertStringStartsWith($original, $context);
         $this->assertStringContainsString('"Tahun ajaran SPMB":"2027/2028"', $context);
-        $this->assertStringNotContainsString('sekolah@example.test', $context);
-        $this->assertStringNotContainsString('Teks halaman depan', $context);
+        $this->assertStringNotContainsString('panitia@example.test', $context);
+        $this->assertStringNotContainsString('42', $context);
     }
 
     public function test_spmb_updates_are_available_to_visitors_dashboard_and_ai(): void

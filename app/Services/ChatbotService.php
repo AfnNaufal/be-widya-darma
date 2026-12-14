@@ -571,18 +571,26 @@ class ChatbotService
     public function buildContext(KnowledgeBase $knowledgeBase): string
     {
         $context = "Kategori: {$knowledgeBase->category}\nTopik: {$knowledgeBase->title}\nInformasi Resmi:\n{$knowledgeBase->content}";
+        $contact = $this->siteContent->schoolContact();
+        $staticFacts = match ($knowledgeBase->category) {
+            'kontak' => [
+                'Alamat resmi' => $contact['address'],
+                'Email resmi' => $contact['email'],
+                'WhatsApp resmi' => $contact['whatsapp'],
+            ],
+            'profil' => ['Nama sekolah' => SiteContentService::SCHOOL_NAME],
+            default => [],
+        };
+        if ($staticFacts !== []) {
+            return $context."\nInformasi website terbaru: ".json_encode($staticFacts, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
+
         $fields = match ($knowledgeBase->category) {
             'spmb' => [
                 SiteContentService::SPMB_YEAR => 'Tahun ajaran SPMB',
                 SiteContentService::SPMB_STATUS => 'Status pendaftaran SPMB',
                 SiteContentService::SPMB_WAVE => 'Gelombang pendaftaran',
             ],
-            'kontak' => [
-                'contact.address' => 'Alamat resmi',
-                'contact.email' => 'Email resmi',
-                'contact.whatsapp' => 'WhatsApp resmi',
-            ],
-            'profil' => ['school.name' => 'Nama sekolah'],
             default => [],
         };
 
@@ -731,17 +739,13 @@ class ChatbotService
         }
 
         $profile = SchoolProfile::first();
-        $cms = $this->siteContent->get([
-            'school.name', 'profile.hero.paragraph1', 'profile.vision.quote', 'profile.intro.history',
-            'contact.address', 'contact.email', 'contact.whatsapp',
-        ]);
         $contact = $this->siteContent->schoolContact();
         $fields = [
-            'Nama Sekolah' => $cms['school.name'] ?? $profile?->school_name,
-            'Deskripsi' => $cms['profile.hero.paragraph1'] ?? $profile?->description,
-            'Visi' => $cms['profile.vision.quote'] ?? $profile?->vision,
+            'Nama Sekolah' => SiteContentService::SCHOOL_NAME,
+            'Deskripsi' => 'SMA Widya Darma adalah sekolah menengah atas di Ketintang, Surabaya. Sekolah mendampingi siswa mengembangkan kemampuan akademik, karakter, dan minat melalui pembelajaran di kelas dan kegiatan di luar kelas.',
+            'Visi' => 'Mewujudkan peserta didik yang unggul dalam prestasi akademik dan non-akademik, berbudi pekerti luhur, serta berwawasan teknologi dan lingkungan.',
             'Misi' => $profile?->mission,
-            'Sejarah' => $cms['profile.intro.history'] ?? $profile?->history,
+            'Sejarah' => 'SMA Widya Darma didirikan untuk menyediakan pendidikan menengah yang dapat diakses masyarakat.',
             'Alamat' => $contact['address'],
             'Kontak' => $contact['whatsapp'],
             'Email' => $contact['email'],
@@ -754,9 +758,7 @@ class ChatbotService
             return null;
         }
 
-        $heading = $cms === [] ? 'Profil Sekolah:' : 'Profil resmi dari website:';
-
-        return $heading."\n".implode("\n", $lines);
+        return "Profil Sekolah:\n".implode("\n", $lines);
     }
 
     /** @return list<string> */
@@ -793,7 +795,7 @@ class ChatbotService
         $cms = $this->siteContent->get([
             SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_WAVE,
             'spmb.fees.registration', 'spmb.help.whatsapp', 'spmb.help.email',
-            'spmb.requirements.items', 'spmb.documents.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
+            'spmb.requirements.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
         ]);
         $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
         $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'serah', 'berkas', 'jam layanan']);
@@ -824,7 +826,10 @@ class ChatbotService
                     : $status,
                 'Gelombang' => $scheduleNeedsConfirmation ? null : ($cms[SiteContentService::SPMB_WAVE] ?? null),
                 'Biaya pendaftaran' => $cms['spmb.fees.registration'] ?? null,
-                'WhatsApp panitia' => $this->siteContent->schoolContact()['whatsapp'],
+                'WhatsApp panitia' => filled($cms['spmb.help.whatsapp'] ?? null)
+                    ? $cms['spmb.help.whatsapp']
+                    : $this->siteContent->schoolContact()['whatsapp'],
+                'Email panitia' => $cms['spmb.help.email'] ?? null,
             ]);
             $requirements = $cms['spmb.requirements.items'] ?? null;
             if (is_array($requirements)) {
@@ -832,7 +837,7 @@ class ChatbotService
                     'Persyaratan' => implode('; ', array_filter($requirements, 'is_string')),
                 ])];
             }
-            $documents = $cms['spmb.documents.items'] ?? [
+            $documents = [
                 'Fotokopi ijazah atau surat keterangan lulus yang dilegalisir',
                 'Fotokopi SKHUN atau nilai ujian yang dilegalisir',
                 'Fotokopi KK dan KTP orang tua atau wali',
@@ -841,8 +846,8 @@ class ChatbotService
                 'Fotokopi rapor semester 1–5 yang dilegalisir',
                 'Surat keterangan sehat dari dokter atau puskesmas',
             ];
-            if ($asksAboutDocuments && is_array($documents)) {
-                $lines = [...$lines, ...$this->websiteFactLines(['Dokumen' => implode('; ', array_filter($documents, 'is_string'))])];
+            if ($asksAboutDocuments) {
+                $lines = [...$lines, ...$this->websiteFactLines(['Dokumen' => implode('; ', $documents)])];
             }
             foreach ($scheduleNeedsConfirmation ? [] : $waves as $wave) {
                 if (! is_object($wave) || ! is_string($wave->gelombang ?? null)) {

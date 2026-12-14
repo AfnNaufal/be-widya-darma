@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Services\SiteContentService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 use JsonException;
@@ -58,7 +59,7 @@ class SiteContentRequest extends FormRequest
                 }
 
                 foreach ($entries as $key => $value) {
-                    if (! $this->validKey($key) || ! $this->validValue($value)) {
+                    if (! in_array($key, SiteContentService::EDITABLE_KEYS, true) || ! $this->validValue($value)) {
                         $validator->errors()->add('entries', 'Kode atau nilai isian konten tidak valid. Periksa ukuran dan struktur isian.');
 
                         return;
