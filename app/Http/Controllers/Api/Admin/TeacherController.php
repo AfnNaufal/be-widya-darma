@@ -23,10 +23,6 @@ class TeacherController extends Controller
             $query->where('category', $request->string('category'));
         }
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->string('status'));
-        }
-
         $teachers = $query->paginate($request->integer('per_page', 20));
 
         return response()->json([

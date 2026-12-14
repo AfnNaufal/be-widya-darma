@@ -12,6 +12,8 @@ class Teacher extends Model
 
     protected $primaryKey = 'teacher_id';
 
+    protected $hidden = ['status', 'legacy_status'];
+
     protected $fillable = [
         'admin_id',
         'name',
@@ -28,7 +30,6 @@ class Teacher extends Model
         'expertise',
         'education',
         'bio',
-        'status',
         'sort_order',
     ];
 

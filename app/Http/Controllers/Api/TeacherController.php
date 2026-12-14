@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 
 class TeacherController extends Controller
 {
-    private const PUBLIC_FIELDS = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio', 'status'];
+    private const PUBLIC_FIELDS = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio'];
 
     /**
      * Mengambil daftar direktori guru & staf untuk halaman publik (/guru).
@@ -20,10 +20,6 @@ class TeacherController extends Controller
 
         if ($request->filled('category')) {
             $query->where('category', $request->string('category'));
-        }
-
-        if ($request->filled('status')) {
-            $query->where('status', $request->string('status'));
         }
 
         return response()->json([

@@ -227,7 +227,10 @@ class SiteContentFeatureTest extends TestCase
             'code' => 'NG',
         ])->assertCreated()->json('data');
 
+        $this->assertArrayNotHasKey('status', $teacher);
         $this->assertDatabaseHas('teachers', ['teacher_id' => $teacher['teacher_id'], 'email' => null]);
+        $this->getJson('/api/admin/teachers/'.$teacher['teacher_id'])->assertOk()
+            ->assertJsonMissingPath('data.status')->assertJsonMissingPath('data.legacy_status');
         $this->getJson('/api/teachers/'.$teacher['teacher_id'])->assertOk()->assertJsonPath('data.code', 'NG')
             ->assertJsonMissingPath('data.email');
     }
@@ -302,7 +305,7 @@ class SiteContentFeatureTest extends TestCase
             'phone' => '081234567890',
             'address' => 'Alamat pribadi',
         ]);
-        $expectedFields = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio', 'status'];
+        $expectedFields = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio'];
 
         $list = $this->getJson('/api/teachers')->assertOk()->json('data.0');
         $detail = $this->getJson('/api/teachers/'.$teacher->getKey())->assertOk()->json('data');
