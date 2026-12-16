@@ -12,20 +12,21 @@ class SiteContentService
 
     public const SPMB_WAVE = 'spmb.period.wave';
 
+    public const SPMB_SCHEDULE = 'spmb.schedule.rows';
+
     public const EDITABLE_KEYS = [
         self::SPMB_YEAR,
         self::SPMB_STATUS,
         self::SPMB_WAVE,
         'spmb.hero.customTitle',
         'spmb.hero.subtitle',
-        'spmb.fees.registration',
         'spmb.help.whatsapp',
         'spmb.help.email',
         'spmb.documents.brochure',
         'spmb.documents.url',
         'spmb.documents.brochureName',
         'spmb.documents.brochureDate',
-        'spmb.schedule.rows',
+        self::SPMB_SCHEDULE,
         'spmb.requirements.items',
         'spmb.workflow.steps',
         'publikasi.collage.layout',
@@ -57,7 +58,29 @@ class SiteContentService
             ->whereIn('key', $allowed)
             ->pluck('value', 'key')
             ->filter(fn (string $value, string $key): bool => in_array($key, $allowed, true))
-            ->map(fn (string $value) => json_decode($value, flags: JSON_THROW_ON_ERROR))
+            ->map(function (string $value, string $key): mixed {
+                $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
+
+                return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
+            })
             ->all();
+    }
+
+    public static function withoutWaveDiscounts(mixed $waves): mixed
+    {
+        if (! is_array($waves)) {
+            return $waves;
+        }
+
+        return array_map(function (mixed $wave): mixed {
+            if ($wave instanceof \stdClass) {
+                $wave = clone $wave;
+                unset($wave->discount);
+            } elseif (is_array($wave)) {
+                unset($wave['discount']);
+            }
+
+            return $wave;
+        }, $waves);
     }
 }

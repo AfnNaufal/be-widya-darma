@@ -37,6 +37,10 @@ class SiteContentController extends Controller
                     continue;
                 }
 
+                if ($key === SiteContentService::SPMB_SCHEDULE) {
+                    $value = SiteContentService::withoutWaveDiscounts($value);
+                }
+
                 $rows[] = [
                     'key' => $key,
                     'value' => json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),

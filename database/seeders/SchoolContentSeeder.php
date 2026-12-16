@@ -220,7 +220,6 @@ class SchoolContentSeeder extends Seeder
                 'status_label' => 'Buka',
                 'headline' => 'Penerimaan Siswa Baru (SPMB)',
                 'subheadline' => 'Bergabunglah bersama keluarga besar SMA Widya Darma untuk mewujudkan generasi unggul, berkarakter, dan berdaya saing global.',
-                'registration_fee' => 'Rp 250.000',
                 'contact_phone' => '+62 812-3456-7890',
                 'contact_email' => 'spmb@widyadarma.sch.id',
                 'brochure_url' => '/images/33.webp',
@@ -243,7 +242,6 @@ class SchoolContentSeeder extends Seeder
                         'period' => '01 Oktober - 31 Desember 2026',
                         'status' => 'Aktif',
                         'quota' => '120 Kursi',
-                        'discount' => 'Diskon Biaya Masuk 20% + Bebas Biaya Formulir',
                     ],
                     [
                         'id' => 'wave-2',
@@ -251,7 +249,6 @@ class SchoolContentSeeder extends Seeder
                         'period' => '01 Januari - 31 Maret 2027',
                         'status' => 'Segera Dibuka',
                         'quota' => '90 Kursi',
-                        'discount' => 'Diskon Biaya Masuk 10%',
                     ],
                     [
                         'id' => 'wave-3',
@@ -259,7 +256,6 @@ class SchoolContentSeeder extends Seeder
                         'period' => '01 April - 30 Juni 2027',
                         'status' => 'Segera Dibuka',
                         'quota' => '50 Kursi',
-                        'discount' => 'Biaya Normal Tanpa Diskon',
                     ],
                 ],
                 'steps' => [
@@ -288,10 +284,6 @@ class SchoolContentSeeder extends Seeder
                     [
                         'question' => 'Kapan pendaftaran SPMB SMA Widya Darma dibuka?',
                         'answer' => 'Pendaftaran Gelombang 1 dibuka mulai 01 Oktober hingga 31 Desember 2026. Pendaftaran dapat dilakukan kapan saja melalui website atau sekretariat sekolah.',
-                    ],
-                    [
-                        'question' => 'Apakah ada program beasiswa bagi siswa berprestasi?',
-                        'answer' => 'Ya, kami menyediakan beasiswa akademik (peringkat kelas/olimpiade) dan non-akademik (seni/olahraga) dengan potongan biaya pendidikan hingga 100%.',
                     ],
                 ],
                 'start_date' => '2026-10-01',

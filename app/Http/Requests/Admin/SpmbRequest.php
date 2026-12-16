@@ -12,7 +12,6 @@ class SpmbRequest extends AdminRequest
         $camelMap = [
             'academicYear' => 'academic_year',
             'status' => 'status_label',
-            'registrationFee' => 'registration_fee',
             'contactPhone' => 'contact_phone',
             'contactEmail' => 'contact_email',
             'brochureUrl' => 'brochure_url',
@@ -42,7 +41,6 @@ class SpmbRequest extends AdminRequest
             'status_label' => ['nullable', 'string', 'max:50'],
             'headline' => ['nullable', 'string', 'max:255'],
             'subheadline' => ['nullable', 'string'],
-            'registration_fee' => ['nullable', 'string', 'max:100'],
             'contact_phone' => ['nullable', 'string', 'max:50'],
             'contact_email' => ['nullable', 'email', 'max:255'],
             'brochure_url' => ['nullable', 'string'],

@@ -147,7 +147,7 @@ class ChatbotService
             $topic = 'thanks';
             $isAnswered = true;
         } elseif (preg_match('/^(?:(?:hai+|halo+)[,\s]+)?(?:kak[,\s]+)?(?:mau|ingin|boleh)\s+tanya\s*(?:dong\s*)?(?:(?:soal|tentang|terkait)\s+)?(?:pendaftaran|spmb|ppdb)(?:\s+(?:sekolah|murid baru|siswa baru))?[.!?]*$/iu', $searchQuery)) {
-            $botResponseText = 'Boleh! Mau tanya jadwal, syarat berkas, atau biaya pendaftaran?';
+            $botResponseText = 'Boleh! Mau tanya jadwal, syarat berkas, atau alur pendaftaran?';
             $topic = 'spmb';
             $isAnswered = true;
         } elseif (preg_match('/\b(?:jadwal|gelombang|pendaftaran|spmb)\b/iu', $searchQuery)
@@ -794,7 +794,7 @@ class ChatbotService
 
         $cms = $this->siteContent->get([
             SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_WAVE,
-            'spmb.fees.registration', 'spmb.help.whatsapp', 'spmb.help.email',
+            'spmb.help.whatsapp', 'spmb.help.email',
             'spmb.requirements.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
         ]);
         $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
@@ -825,7 +825,6 @@ class ChatbotService
                     ? self::SPMB_UNCONFIRMED
                     : $status,
                 'Gelombang' => $scheduleNeedsConfirmation ? null : ($cms[SiteContentService::SPMB_WAVE] ?? null),
-                'Biaya pendaftaran' => $cms['spmb.fees.registration'] ?? null,
                 'WhatsApp panitia' => filled($cms['spmb.help.whatsapp'] ?? null)
                     ? $cms['spmb.help.whatsapp']
                     : $this->siteContent->schoolContact()['whatsapp'],
@@ -854,7 +853,7 @@ class ChatbotService
                     continue;
                 }
                 $lines = [...$lines, ...$this->websiteFactLines([$wave->gelombang => implode(' | ', array_filter([
-                    $wave->date ?? null, $wave->status ?? null, $wave->quota ?? null, $wave->discount ?? null,
+                    $wave->date ?? null, $wave->status ?? null, $wave->quota ?? null,
                 ], 'is_string'))])];
             }
             $steps = $cms['spmb.workflow.steps'] ?? [

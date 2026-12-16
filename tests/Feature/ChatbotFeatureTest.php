@@ -187,7 +187,7 @@ class ChatbotFeatureTest extends TestCase
         $headers = ['Authorization' => 'Bearer '.$this->newToken()];
 
         $this->postJson('/api/chat/send', ['message' => 'haiii, mau tanyadong terkait pendaftran sekolah'], $headers)
-            ->assertOk()->assertJsonPath('data.bot_response', 'Boleh! Mau tanya jadwal, syarat berkas, atau biaya pendaftaran?');
+            ->assertOk()->assertJsonPath('data.bot_response', 'Boleh! Mau tanya jadwal, syarat berkas, atau alur pendaftaran?');
     }
 
     public function test_contact_answer_uses_public_contact_despite_a_wrong_location_in_the_question(): void

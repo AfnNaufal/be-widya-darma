@@ -194,27 +194,39 @@ class SiteContentFeatureTest extends TestCase
             'spmb.period.year' => '2028/2029',
             'spmb.period.status' => 'Ditutup',
             'spmb.hero.customTitle' => 'Penerimaan Tahun Ajaran Baru',
-            'spmb.fees.registration' => 'Rp 125.000',
             'spmb.help.email' => 'panitia@example.test',
             'spmb.requirements.items' => ['Syarat terbaru'],
             'spmb.schedule.rows' => [[
                 'gelombang' => 'Gelombang 1', 'date' => '1 Juni 2028',
-                'status' => 'Ditutup', 'quota' => '', 'discount' => '',
+                'status' => 'Ditutup', 'quota' => '',
             ]],
             'spmb.workflow.steps' => [['title' => 'Langkah terbaru', 'desc' => 'Siapkan berkas.']],
             'spmb.documents.brochure' => '/storage/site-content/brosur.webp',
             'spmb.documents.url' => '/documents/contoh.pdf',
         ];
 
-        $this->putJson('/api/admin/site-content', ['entries' => $entries])->assertOk();
+        DB::table('site_content')->insert([
+            'key' => 'spmb.fees.registration',
+            'value' => json_encode('Rp 125.000', JSON_THROW_ON_ERROR),
+        ]);
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.fees.registration' => 'Rp 150.000',
+        ]])->assertUnprocessable();
+        $submitted = $entries;
+        $submitted['spmb.schedule.rows'][0]['discount'] = 'Potongan Rp 50.000';
+        $this->putJson('/api/admin/site-content', ['entries' => $submitted])->assertOk();
         $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => $entries]);
+        $this->assertSame(
+            $entries['spmb.schedule.rows'],
+            json_decode(DB::table('site_content')->where('key', 'spmb.schedule.rows')->value('value'), true, flags: JSON_THROW_ON_ERROR),
+        );
         $this->getJson('/api/admin/dashboard/stats')->assertOk()
             ->assertJsonPath('data.spmb.is_active', false)
             ->assertJsonPath('data.spmb.active_academic_year', '2028/2029');
 
         $source = app(ChatbotService::class)->searchWebsiteContent('Berapa biaya dan jadwal SPMB?');
         $this->assertStringContainsString('Ditutup', $source['official_fallback']);
-        $this->assertStringContainsString('Rp 125.000', $source['context']);
+        $this->assertStringNotContainsString('Rp 125.000', $source['context']);
         $this->assertStringContainsString('1 Juni 2028', $source['context']);
         $this->assertStringNotContainsString('Informasi periode lama.', $source['context']);
     }
