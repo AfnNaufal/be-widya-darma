@@ -19,6 +19,8 @@ class SiteContentService
         self::SPMB_STATUS,
         self::SPMB_WAVE,
         'spmb.hero.customTitle',
+        'spmb.hero.inlineImage',
+        'spmb.hero.inlineAfterWord',
         'spmb.hero.subtitle',
         'spmb.help.whatsapp',
         'spmb.help.email',

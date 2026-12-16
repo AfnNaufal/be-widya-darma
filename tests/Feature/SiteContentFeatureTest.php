@@ -231,6 +231,36 @@ class SiteContentFeatureTest extends TestCase
         $this->assertStringNotContainsString('Informasi periode lama.', $source['context']);
     }
 
+    public function test_spmb_headline_photo_and_word_position_are_saved_for_the_public_page(): void
+    {
+        $this->authenticateAdmin();
+        $entries = [
+            'spmb.hero.customTitle' => 'Tiket menuju masa depanmu',
+            'spmb.hero.inlineImage' => '/storage/site-content/abc123.webp',
+            'spmb.hero.inlineAfterWord' => 1,
+        ];
+
+        $this->putJson('/api/admin/site-content', ['entries' => $entries])->assertOk();
+        $this->getJson('/api/site-content')->assertOk()->assertExactJson(['success' => true, 'data' => $entries]);
+
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.hero.inlineImage' => 'https://example.test/image.webp',
+        ]])->assertUnprocessable();
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.hero.inlineAfterWord' => -1,
+        ]])->assertUnprocessable();
+
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.hero.inlineImage' => '',
+            'spmb.hero.inlineAfterWord' => 0,
+        ]])->assertOk();
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => [
+            ...$entries,
+            'spmb.hero.inlineImage' => '',
+            'spmb.hero.inlineAfterWord' => 0,
+        ]]);
+    }
+
     public function test_teacher_can_be_created_without_a_contact_email(): void
     {
         $this->authenticateAdmin();

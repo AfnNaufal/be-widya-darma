@@ -66,6 +66,18 @@ class SiteContentRequest extends FormRequest
                     }
                 }
 
+                $headlinePhoto = $entries['spmb.hero.inlineImage'] ?? '';
+                if (! is_string($headlinePhoto) || ($headlinePhoto !== '' && ! preg_match(
+                    '~^/storage/site-content/[a-z0-9-]+\.webp$~iD', $headlinePhoto,
+                ))) {
+                    $validator->errors()->add('entries', 'Pilih foto judul SPMB yang telah diunggah.');
+                }
+
+                $photoAfterWord = $entries['spmb.hero.inlineAfterWord'] ?? 0;
+                if (! is_int($photoAfterWord) || $photoAfterWord < 0) {
+                    $validator->errors()->add('entries', 'Pilih posisi foto yang valid di judul SPMB.');
+                }
+
                 $announcement = $entries['announcement.popup'] ?? null;
                 if ($announcement !== null && ! $this->validAnnouncement($announcement)) {
                     $validator->errors()->add('entries', 'Pengaturan pengumuman tidak valid. Periksa gambar, tautan, dan statusnya.');
