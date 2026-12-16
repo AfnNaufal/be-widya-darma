@@ -66,6 +66,22 @@ class SiteContentRequest extends FormRequest
                     }
                 }
 
+                foreach (['spmb.documents.label', 'spmb.documents.title', 'spmb.documents.intro'] as $key) {
+                    if (isset($entries[$key]) && ! is_string($entries[$key])) {
+                        $validator->errors()->add('entries', 'Isi label, judul, dan pengantar dokumen dengan teks.');
+
+                        return;
+                    }
+                }
+
+                $documents = $entries[SiteContentService::SPMB_DOCUMENTS] ?? [];
+                if (! is_array($documents) || ! array_is_list($documents)
+                    || count(array_filter($documents, fn (mixed $item): bool => is_string($item) && trim($item) !== '')) !== count($documents)) {
+                    $validator->errors()->add('entries', 'Isi setiap berkas pendaftaran dengan teks yang tidak kosong.');
+
+                    return;
+                }
+
                 $headlinePhoto = $entries['spmb.hero.inlineImage'] ?? '';
                 if (! is_string($headlinePhoto) || ($headlinePhoto !== '' && ! preg_match(
                     '~^/storage/site-content/[a-z0-9-]+\.webp$~iD', $headlinePhoto,

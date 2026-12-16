@@ -231,6 +231,42 @@ class SiteContentFeatureTest extends TestCase
         $this->assertStringNotContainsString('Informasi periode lama.', $source['context']);
     }
 
+    public function test_spmb_document_card_settings_are_available_on_the_website_and_to_the_chatbot(): void
+    {
+        $this->authenticateAdmin();
+        $entries = [
+            'spmb.documents.label' => 'Dokumen Calon Siswa',
+            'spmb.documents.title' => 'Siapkan dokumen ini',
+            'spmb.documents.intro' => 'Bawa berkas saat verifikasi.',
+            'spmb.documents.items' => ['Salinan kartu keluarga', 'Rapor terbaru'],
+            'spmb.requirements.items' => ['Lulusan SMP atau sederajat'],
+        ];
+
+        $this->putJson('/api/admin/site-content', ['entries' => $entries])->assertOk();
+        $this->getJson('/api/site-content')->assertOk()->assertExactJson(['success' => true, 'data' => $entries]);
+
+        $chatbot = app(ChatbotService::class);
+        $source = $chatbot->searchWebsiteContent('Berkas dan dokumen pendaftaran SPMB apa saja?');
+        $this->assertStringContainsString('Salinan kartu keluarga; Rapor terbaru', $source['context']);
+        $this->assertStringNotContainsString('latar biru', $source['context']);
+
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.documents.items' => ['   ', 100],
+        ]])->assertUnprocessable();
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.documents.title' => 100,
+        ]])->assertUnprocessable();
+        $this->putJson('/api/admin/site-content', ['entries' => [
+            'spmb.documents.items' => [],
+        ]])->assertOk();
+
+        $entries['spmb.documents.items'] = [];
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => $entries]);
+        $source = $chatbot->searchWebsiteContent('Berkas dan dokumen pendaftaran SPMB apa saja?');
+        $this->assertStringContainsString('Daftar berkas belum dicantumkan', $source['context']);
+        $this->assertStringNotContainsString('Fotokopi ijazah', $source['context']);
+    }
+
     public function test_spmb_headline_photo_and_word_position_are_saved_for_the_public_page(): void
     {
         $this->authenticateAdmin();

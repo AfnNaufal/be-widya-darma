@@ -14,6 +14,8 @@ class SiteContentService
 
     public const SPMB_SCHEDULE = 'spmb.schedule.rows';
 
+    public const SPMB_DOCUMENTS = 'spmb.documents.items';
+
     public const EDITABLE_KEYS = [
         self::SPMB_YEAR,
         self::SPMB_STATUS,
@@ -24,6 +26,10 @@ class SiteContentService
         'spmb.hero.subtitle',
         'spmb.help.whatsapp',
         'spmb.help.email',
+        'spmb.documents.label',
+        'spmb.documents.title',
+        'spmb.documents.intro',
+        self::SPMB_DOCUMENTS,
         'spmb.documents.brochure',
         'spmb.documents.url',
         'spmb.documents.brochureName',

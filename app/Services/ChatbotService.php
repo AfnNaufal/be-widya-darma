@@ -795,7 +795,7 @@ class ChatbotService
         $cms = $this->siteContent->get([
             SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_WAVE,
             'spmb.help.whatsapp', 'spmb.help.email',
-            'spmb.requirements.items', 'spmb.schedule.rows', 'spmb.workflow.steps',
+            'spmb.requirements.items', SiteContentService::SPMB_DOCUMENTS, 'spmb.schedule.rows', 'spmb.workflow.steps',
         ]);
         $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
         $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'serah', 'berkas', 'jam layanan']);
@@ -836,7 +836,7 @@ class ChatbotService
                     'Persyaratan' => implode('; ', array_filter($requirements, 'is_string')),
                 ])];
             }
-            $documents = [
+            $documents = $cms[SiteContentService::SPMB_DOCUMENTS] ?? [
                 'Fotokopi ijazah atau surat keterangan lulus yang dilegalisir',
                 'Fotokopi SKHUN atau nilai ujian yang dilegalisir',
                 'Fotokopi KK dan KTP orang tua atau wali',
@@ -846,7 +846,10 @@ class ChatbotService
                 'Surat keterangan sehat dari dokter atau puskesmas',
             ];
             if ($asksAboutDocuments) {
-                $lines = [...$lines, ...$this->websiteFactLines(['Dokumen' => implode('; ', $documents)])];
+                $details = $documents === []
+                    ? 'Daftar berkas belum dicantumkan di halaman SPMB. Konfirmasikan kepada panitia.'
+                    : implode('; ', $documents);
+                $lines = [...$lines, ...$this->websiteFactLines(['Dokumen' => $details])];
             }
             foreach ($scheduleNeedsConfirmation ? [] : $waves as $wave) {
                 if (! is_object($wave) || ! is_string($wave->gelombang ?? null)) {
