@@ -4,7 +4,7 @@ FROM php:8.4-apache
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpng-dev libjpeg62-turbo-dev libwebp-dev libpq-dev unzip \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
-    && docker-php-ext-install gd pdo_pgsql \
+    && docker-php-ext-install gd pdo_mysql pdo_pgsql \
     && rm -rf /var/lib/apt/lists/* \
     && a2enmod rewrite \
     && sed -i 's/Listen 80/Listen 10000/' /etc/apache2/ports.conf \
