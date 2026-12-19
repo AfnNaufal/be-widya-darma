@@ -31,6 +31,7 @@ use Illuminate\Support\Facades\Route;
 |--------------------------------------------------------------------------
 */
 
+Route::get('/health', fn () => response()->json(['status' => 'ok']));
 Route::get('/profile', [SchoolProfileController::class, 'show']);
 Route::get('/site-content', [SiteContentController::class, 'show']);
 
