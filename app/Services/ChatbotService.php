@@ -160,6 +160,18 @@ class ChatbotService
             [$botResponseText, $tokensUsed] = $this->answerContactQuestion($sanitizedText);
             $topic = 'kontak';
             $isAnswered = true;
+        } elseif (preg_match('/\b(?:visi|misi)(?:nya)?\b/iu', $searchQuery)
+            && ! preg_match('/\b(?:spmb|pendaftaran|ekskul|osis|berita)\b/iu', $searchQuery)) {
+            $parts = [];
+            if (preg_match('/\bvisi(?:nya)?\b/iu', $searchQuery)) {
+                $parts[] = 'Visi SMA Widya Darma adalah “'.$this->siteContent->vision().'”.';
+            }
+            if (preg_match('/\bmisi(?:nya)?\b/iu', $searchQuery)) {
+                $parts[] = "Misi sekolah\n• ".implode("\n• ", array_column(SiteContentService::MISSION, 'description'));
+            }
+            $botResponseText = implode("\n\n", $parts);
+            $topic = 'visi_misi';
+            $isAnswered = true;
         } elseif ($this->isPublicationQuestion($searchQuery)) {
             $topic = 'berita';
             [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText);
@@ -743,8 +755,8 @@ class ChatbotService
         $fields = [
             'Nama Sekolah' => SiteContentService::SCHOOL_NAME,
             'Deskripsi' => 'SMA Widya Darma adalah sekolah menengah atas di Ketintang, Surabaya. Sekolah mendampingi siswa mengembangkan kemampuan akademik, karakter, dan minat melalui pembelajaran di kelas dan kegiatan di luar kelas.',
-            'Visi' => 'Mewujudkan peserta didik yang unggul dalam prestasi akademik dan non-akademik, berbudi pekerti luhur, serta berwawasan teknologi dan lingkungan.',
-            'Misi' => $profile?->mission,
+            'Visi' => $this->siteContent->vision(),
+            'Misi' => implode(' ', array_column(SiteContentService::MISSION, 'description')),
             'Sejarah' => 'SMA Widya Darma didirikan untuk menyediakan pendidikan menengah yang dapat diakses masyarakat.',
             'Alamat' => $contact['address'],
             'Kontak' => $contact['whatsapp'],

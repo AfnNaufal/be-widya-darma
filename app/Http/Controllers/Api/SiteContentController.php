@@ -14,9 +14,15 @@ class SiteContentController extends Controller
 
     public function show(): JsonResponse
     {
+        $data = request()->is('api/admin/*') ? $this->siteContent->get() : $this->siteContent->published();
+        if (request()->boolean('include_profile')) {
+            $data[SiteContentService::VISION] ??= $this->siteContent->vision();
+            $data['profile.mission.points'] = SiteContentService::MISSION;
+        }
+
         return response()->json([
             'success' => true,
-            'data' => (object) (request()->is('api/admin/*') ? $this->siteContent->get() : $this->siteContent->published()),
+            'data' => (object) $data,
         ]);
     }
 

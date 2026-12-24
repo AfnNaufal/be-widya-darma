@@ -601,11 +601,11 @@ class ChatbotFeatureTest extends TestCase
 
         $this->seedKnowledge();
         $token = $this->newToken();
-        $result = $this->postJson('/api/chat/send', ['message' => 'Apa visi dan misi SMA Widya Darma?'],
+        $result = $this->postJson('/api/chat/send', ['message' => 'Ceritakan profil singkat SMA Widya Darma'],
             ['Authorization' => 'Bearer '.$token])->assertOk()->json('data');
 
         $this->assertTrue($result['is_answered']);
-        $this->assertEquals('visi_misi', $result['topic']);
+        $this->assertEquals('profil', $result['topic']);
         $this->assertNotEmpty($result['bot_response']);
         $this->assertGreaterThan(0, $result['tokens_used']);
 

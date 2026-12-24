@@ -332,6 +332,20 @@ class SiteContentFeatureTest extends TestCase
         $this->assertSame('Jadwal perlu konfirmasi', $resolver->resolve($entries));
     }
 
+    public function test_public_vision_and_chat_share_the_admin_value(): void
+    {
+        $this->authenticateAdmin();
+        $key = 'profile.vision.quote';
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => '  ']])->assertUnprocessable();
+        $vision = 'Visi sekolah untuk uji integrasi';
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => $vision]])->assertOk();
+        $this->assertSame($vision, $this->getJson('/api/site-content?include_profile=1')->json('data')[$key]);
+        $token = $this->postJson('/api/chat/session')->assertCreated()->json('data.token');
+        $response = $this->postJson('/api/chat/send', ['message' => 'Apa visi sekolah?'], ['Authorization' => 'Bearer '.$token])->assertOk();
+        $response->assertJsonPath('data.topic', 'visi_misi')->assertJsonPath('data.tokens_used', 0);
+        $this->assertStringContainsString($vision, $response->json('data.bot_response'));
+    }
+
     public function test_teacher_can_be_created_without_a_contact_email(): void
     {
         $this->authenticateAdmin();

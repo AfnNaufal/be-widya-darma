@@ -75,6 +75,13 @@ class SiteContentRequest extends FormRequest
                     }
                 }
 
+                $vision = $entries[SiteContentService::VISION] ?? null;
+                if ($vision !== null && (! is_string($vision) || trim($vision) === '' || mb_strlen($vision) > 500 || strip_tags($vision) !== $vision)) {
+                    $validator->errors()->add('entries', 'Isi visi dengan teks biasa sepanjang 1 sampai 500 karakter.');
+
+                    return;
+                }
+
                 $periodKeys = [SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_SCHEDULE];
                 if (array_intersect($periodKeys, array_keys($entries))) {
                     $combined = array_replace(app(SiteContentService::class)->get($periodKeys), $entries);

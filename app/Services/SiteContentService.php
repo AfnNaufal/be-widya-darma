@@ -16,7 +16,22 @@ class SiteContentService
 
     public const SPMB_DOCUMENTS = 'spmb.documents.items';
 
+    public const VISION = 'profile.vision.quote';
+
+    public const MISSION = [
+        ['title' => 'Pembelajaran aktif', 'description' => 'Menyelenggarakan proses pembelajaran yang aktif, efektif dan efisien, serta menyenangkan.'],
+        ['title' => 'Pembentukan karakter', 'description' => 'Menanamkan nilai tanggung jawab, disiplin, jujur dan religius.'],
+        ['title' => 'Bimbingan dan pendampingan', 'description' => 'Melaksanakan bimbingan dan pendampingan secara efektif dan efisien.'],
+        ['title' => 'Pengembangan potensi siswa', 'description' => 'Membantu siswa untuk mengenali potensi dirinya sehingga dapat berkembang secara optimal.'],
+    ];
+
+    public function vision(): string
+    {
+        return $this->get([self::VISION])[self::VISION] ?? 'Unggul dalam kepribadian optimal dalam intelektual';
+    }
+
     public const EDITABLE_KEYS = [
+        self::VISION,
         self::SPMB_YEAR,
         self::SPMB_STATUS,
         self::SPMB_WAVE,
