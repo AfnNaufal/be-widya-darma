@@ -827,7 +827,7 @@ class ChatbotService
             $requirements = $cms['spmb.requirements.items'] ?? null;
             if (is_array($requirements)) {
                 $lines = [...$lines, ...$this->websiteFactLines([
-                    'Persyaratan' => implode('; ', array_filter($requirements, 'is_string')),
+                    'Persyaratan' => $requirements === [] ? 'Belum tersedia. Silakan konfirmasi ke panitia.' : implode('; ', $requirements),
                 ])];
             }
             $documents = $cms[SiteContentService::SPMB_DOCUMENTS] ?? [

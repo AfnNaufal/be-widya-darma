@@ -89,9 +89,18 @@ class SiteContentService
             ->all();
     }
 
+    public static function validRequirement(mixed $item): bool
+    {
+        return is_string($item) && trim($item) !== '' && ! preg_match('/^(?:w{2,}|lorem ipsum.*)$/iu', trim($item));
+    }
+
     public function published(): array
     {
         $data = $this->get();
+        $key = 'spmb.requirements.items';
+        if (array_key_exists($key, $data)) {
+            $data[$key] = array_values(array_map('trim', array_filter((array) $data[$key], self::validRequirement(...))));
+        }
         if (isset($data[self::SPMB_STATUS]) || isset($data[self::SPMB_SCHEDULE])) {
             $data[self::SPMB_STATUS] = app(SpmbStatusService::class)->resolve($data);
             if ($data[self::SPMB_STATUS] === SpmbStatusService::CONFIRM) {

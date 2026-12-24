@@ -92,6 +92,13 @@ class SiteContentRequest extends FormRequest
                     }
                 }
 
+                $requirements = $entries['spmb.requirements.items'] ?? [];
+                if (! is_array($requirements) || ! array_is_list($requirements) || array_filter($requirements, SiteContentService::validRequirement(...)) !== $requirements) {
+                    $validator->errors()->add('entries', 'Isi persyaratan dengan teks resmi atau hapus baris yang kosong.');
+
+                    return;
+                }
+
                 $documents = $entries[SiteContentService::SPMB_DOCUMENTS] ?? [];
                 if (! is_array($documents) || ! array_is_list($documents)
                     || count(array_filter($documents, fn (mixed $item): bool => is_string($item) && trim($item) !== '')) !== count($documents)) {

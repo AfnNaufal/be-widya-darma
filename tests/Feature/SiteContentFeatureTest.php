@@ -346,6 +346,30 @@ class SiteContentFeatureTest extends TestCase
         $this->assertStringContainsString($vision, $response->json('data.bot_response'));
     }
 
+    public function test_public_requirements_ignore_old_placeholder_but_accept_abbreviations(): void
+    {
+        $this->authenticateAdmin();
+        $key = 'spmb.requirements.items';
+        DB::table('site_content')->insert(['key' => $key, 'value' => json_encode(['ww'])]);
+        $this->assertSame([], $this->getJson('/api/site-content')->json('data')[$key]);
+        foreach (['ww', ' '] as $bad) {
+            $this->putJson('/api/admin/site-content', ['entries' => [$key => [$bad]]])->assertUnprocessable();
+        }
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => ['KK', 'KTP']]])->assertOk();
+        $this->assertSame(['KK', 'KTP'], $this->getJson('/api/site-content')->json('data')[$key]);
+    }
+
+    public function test_news_timestamp_bounds_and_future_visibility(): void
+    {
+        $this->authenticateAdmin();
+        $news = ['title' => 'Jadwal uji', 'content' => 'Contoh', 'status' => 'Terbit'];
+        $this->postJson('/api/admin/news', $news + ['published_at' => '2099-01-01'])->assertUnprocessable()->assertJsonValidationErrors('published_at');
+        $response = $this->postJson('/api/admin/news', $news + ['published_at' => now()->addDay()->toISOString()])->assertCreated();
+        $this->assertFalse(News::published()->whereKey($response->json('data.news_id'))->exists());
+        $this->travel(2)->days();
+        $this->assertTrue(News::published()->whereKey($response->json('data.news_id'))->exists());
+    }
+
     public function test_teacher_can_be_created_without_a_contact_email(): void
     {
         $this->authenticateAdmin();

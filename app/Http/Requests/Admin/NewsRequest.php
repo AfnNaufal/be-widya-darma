@@ -42,7 +42,7 @@ class NewsRequest extends AdminRequest
             'excerpt' => ['nullable', 'string', 'max:300'],
             'image_url' => ['nullable', 'string'],
             'image' => ['nullable'],
-            'published_at' => ['nullable', 'date'],
+            'published_at' => ['bail', 'nullable', 'date', 'after_or_equal:1970-01-01 00:00:01 UTC', 'before_or_equal:2038-01-19 03:14:07 UTC'],
             'status' => ['nullable', 'string', 'in:Terbit,Draf,Dalam tinjauan,published,draft'],
             'crop_config' => ['nullable', 'array'],
             'photos' => ['nullable', 'array'],
