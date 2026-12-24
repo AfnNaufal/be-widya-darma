@@ -72,12 +72,7 @@ class DashboardController extends Controller
     private function spmbStats(): array
     {
         $activeSpmb = Spmb::where('is_active', true)->orderByDesc('start_date')->first();
-        $period = $this->siteContent->get([
-            SiteContentService::SPMB_YEAR,
-            SiteContentService::SPMB_STATUS,
-            SiteContentService::SPMB_WAVE,
-        ]);
-
+        $period = $this->siteContent->published();
         $status = $period[SiteContentService::SPMB_STATUS] ?? null;
         $year = $period[SiteContentService::SPMB_YEAR] ?? null;
         $wave = $period[SiteContentService::SPMB_WAVE] ?? null;

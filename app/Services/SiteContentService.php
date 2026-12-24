@@ -74,6 +74,19 @@ class SiteContentService
             ->all();
     }
 
+    public function published(): array
+    {
+        $data = $this->get();
+        if (isset($data[self::SPMB_STATUS]) || isset($data[self::SPMB_SCHEDULE])) {
+            $data[self::SPMB_STATUS] = app(SpmbStatusService::class)->resolve($data);
+            if ($data[self::SPMB_STATUS] === SpmbStatusService::CONFIRM) {
+                unset($data[self::SPMB_WAVE]);
+            }
+        }
+
+        return $data;
+    }
+
     public static function withoutWaveDiscounts(mixed $waves): mixed
     {
         if (! is_array($waves)) {

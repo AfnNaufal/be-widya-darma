@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Admin;
 
 use App\Services\SiteContentService;
+use App\Services\SpmbStatusService;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Validator;
 use JsonException;
@@ -69,6 +70,16 @@ class SiteContentRequest extends FormRequest
                 foreach (['spmb.documents.label', 'spmb.documents.title', 'spmb.documents.intro'] as $key) {
                     if (isset($entries[$key]) && ! is_string($entries[$key])) {
                         $validator->errors()->add('entries', 'Isi label, judul, dan pengantar dokumen dengan teks.');
+
+                        return;
+                    }
+                }
+
+                $periodKeys = [SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_SCHEDULE];
+                if (array_intersect($periodKeys, array_keys($entries))) {
+                    $combined = array_replace(app(SiteContentService::class)->get($periodKeys), $entries);
+                    if (isset($combined[SiteContentService::SPMB_STATUS]) && app(SpmbStatusService::class)->resolve($combined) === SpmbStatusService::CONFIRM) {
+                        $validator->errors()->add('entries', 'Periksa status, tahun ajaran dan gelombang. Gunakan periode seperti 01 Jan 2027 - 28 Feb 2027. Gelombang aktif harus mencakup hari ini.');
 
                         return;
                     }

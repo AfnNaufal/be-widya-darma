@@ -598,7 +598,7 @@ class ChatbotService
             return $context;
         }
 
-        $website = $this->siteContent->get(array_keys($fields));
+        $website = $this->siteContent->published();
         $facts = [];
         foreach ($fields as $key => $label) {
             $value = $website[$key] ?? null;
@@ -792,11 +792,7 @@ class ChatbotService
             return null;
         }
 
-        $cms = $this->siteContent->get([
-            SiteContentService::SPMB_YEAR, SiteContentService::SPMB_STATUS, SiteContentService::SPMB_WAVE,
-            'spmb.help.whatsapp', 'spmb.help.email',
-            'spmb.requirements.items', SiteContentService::SPMB_DOCUMENTS, 'spmb.schedule.rows', 'spmb.workflow.steps',
-        ]);
+        $cms = $this->siteContent->published();
         $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
         $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'serah', 'berkas', 'jam layanan']);
         $asksAboutSchedule = $this->containsAny($cleanQuery, ['jadwal', 'gelombang', 'status', 'buka', 'dibuka', 'tutup', 'ditutup', 'kapan', 'masih', 'sekarang']);
@@ -804,21 +800,7 @@ class ChatbotService
             $status = $cms[SiteContentService::SPMB_STATUS] ?? null;
             $year = $cms[SiteContentService::SPMB_YEAR] ?? null;
             $waves = array_slice((array) ($cms['spmb.schedule.rows'] ?? []), 0, 20);
-            $openLabels = ['aktif', 'buka', 'dibuka', 'sedang dibuka', 'pendaftaran dibuka', 'pendaftaran sedang dibuka', 'sedang berjalan', 'open'];
-            $scheduleNeedsConfirmation = $waves === [] || ! is_string($status) || trim($status) === '';
-            foreach ($waves as $wave) {
-                if (! is_object($wave) || ! is_string($wave->status ?? null)
-                    || ! in_array(strtolower(trim($wave->status, " .!\t\n\r")), $openLabels, true)) {
-                    continue;
-                }
-                preg_match_all('/\b20\d{2}\b/', (string) ($wave->date ?? ''), $waveYears);
-                $publishedYears = is_string($year) ? array_map('trim', explode('/', $year)) : [];
-                if (! is_string($status) || ! in_array(strtolower(trim($status, " .!\t\n\r")), $openLabels, true)
-                    || ($publishedYears !== [] && array_diff($waveYears[0], $publishedYears) !== [])) {
-                    $scheduleNeedsConfirmation = true;
-                    break;
-                }
-            }
+            $scheduleNeedsConfirmation = ! $status || $status === SpmbStatusService::CONFIRM;
             $lines = $this->websiteFactLines([
                 'Tahun ajaran' => $year,
                 'Status pendaftaran' => $scheduleNeedsConfirmation

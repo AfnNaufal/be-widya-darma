@@ -16,7 +16,7 @@ class SiteContentController extends Controller
     {
         return response()->json([
             'success' => true,
-            'data' => (object) $this->siteContent->get(),
+            'data' => (object) (request()->is('api/admin/*') ? $this->siteContent->get() : $this->siteContent->published()),
         ]);
     }
 

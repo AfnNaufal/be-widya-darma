@@ -7,6 +7,7 @@ use App\Models\KnowledgeBase;
 use App\Models\News;
 use App\Models\Teacher;
 use App\Services\ChatbotService;
+use App\Services\SpmbStatusService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -310,6 +311,25 @@ class SiteContentFeatureTest extends TestCase
         $this->deleteJson("/api/admin/teachers/$id")->assertOk();
         $this->getJson("/api/teachers/$id")->assertNotFound();
         $this->getJson('/api/teachers')->assertJsonCount(100, 'data');
+    }
+
+    public function test_closed_wave_never_opens_registration_on_public_dashboard_or_chat(): void
+    {
+        $this->authenticateAdmin();
+        $entries = ['spmb.period.year' => '2027/2028', 'spmb.period.status' => 'Buka', 'spmb.schedule.rows' => [['date' => '01 Jan – 28 Feb 2027', 'status' => 'Ditutup', 'gelombang' => 'I']]];
+        $this->putJson('/api/admin/site-content', ['entries' => $entries])->assertUnprocessable();
+        foreach ($entries as $key => $value) {
+            DB::table('site_content')->insert(['key' => $key, 'value' => json_encode($value)]);
+        }
+        $this->assertSame('Jadwal perlu konfirmasi', $this->getJson('/api/site-content')->json('data')['spmb.period.status']);
+        $this->getJson('/api/admin/dashboard/stats')->assertJsonPath('data.spmb.is_active', false);
+        $this->assertStringContainsString('perlu dikonfirmasi', app(ChatbotService::class)->searchWebsiteContent('Jadwal SPMB')['official_fallback']);
+        $this->travelTo(now('Asia/Jakarta')->setDate(2027, 1, 15));
+        $entries['spmb.schedule.rows'][0]['status'] = 'Aktif';
+        $resolver = app(SpmbStatusService::class);
+        $this->assertSame('Buka', $resolver->resolve($entries));
+        $this->travel(60)->days();
+        $this->assertSame('Jadwal perlu konfirmasi', $resolver->resolve($entries));
     }
 
     public function test_teacher_can_be_created_without_a_contact_email(): void
