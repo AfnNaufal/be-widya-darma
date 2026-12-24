@@ -297,6 +297,21 @@ class SiteContentFeatureTest extends TestCase
         ]]);
     }
 
+    public function test_teacher_directory_grows_past_twenty_and_supports_removal(): void
+    {
+        $this->authenticateAdmin();
+        $this->postJson('/api/admin/teachers', ['name' => 'Overflow', 'sort_order' => 1700000000000])->assertUnprocessable();
+        for ($i = 1; $i <= 101; $i++) {
+            $id = $this->postJson('/api/admin/teachers', ['name' => "Guru $i"])->assertCreated()->json('data.teacher_id');
+        }
+        $this->getJson('/api/teachers')->assertJsonCount(101, 'data');
+        $this->putJson("/api/admin/teachers/$id", ['bio' => 'Seni'])->assertOk();
+        $this->getJson("/api/teachers/$id")->assertJsonPath('data.bio', 'Seni');
+        $this->deleteJson("/api/admin/teachers/$id")->assertOk();
+        $this->getJson("/api/teachers/$id")->assertNotFound();
+        $this->getJson('/api/teachers')->assertJsonCount(100, 'data');
+    }
+
     public function test_teacher_can_be_created_without_a_contact_email(): void
     {
         $this->authenticateAdmin();

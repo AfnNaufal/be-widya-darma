@@ -28,8 +28,8 @@ class TeacherRequest extends AdminRequest
             'education' => ['nullable', 'array'],
             'education.*' => ['string', 'max:255'],
             'bio' => ['nullable', 'string'],
-            'sort_order' => ['nullable', 'integer'],
-            'order' => ['nullable', 'integer'],
+            'sort_order' => ['sometimes', 'integer', 'between:0,2147483647'],
+            'order' => ['sometimes', 'integer', 'between:0,2147483647'],
         ];
     }
 }
