@@ -14,16 +14,21 @@ class GeminiService
 
     protected int $maxTokens;
 
+    protected ?string $caBundle;
+
     protected string $baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
 
     public function __construct(
         ?string $apiKey = null,
         ?string $model = null,
-        ?int $maxTokens = null
+        ?int $maxTokens = null,
+        ?string $caBundle = null
     ) {
-        $this->apiKey = $apiKey ?? (string) config('services.gemini.api_key', env('GEMINI_API_KEY', ''));
-        $this->model = $model ?? (string) config('services.gemini.model', 'gemini-3.5-flash-lite');
+        $this->apiKey = $apiKey ?? (string) config('services.gemini.api_key', '');
+        $this->model = $model ?? (string) config('services.gemini.model', 'gemini-2.5-flash-lite');
         $this->maxTokens = $maxTokens ?? (int) config('services.gemini.max_tokens', 800);
+        $configuredCa = $caBundle ?? config('services.gemini.ca_bundle');
+        $this->caBundle = is_string($configuredCa) && trim($configuredCa) !== '' ? trim($configuredCa) : null;
     }
 
     /**
@@ -130,8 +135,8 @@ TEXT;
                     'x-goog-api-key' => $this->apiKey,
                 ]);
 
-            if (file_exists('D:\laragon\etc\ssl\cacert.pem')) {
-                $request = $request->withOptions(['verify' => 'D:\laragon\etc\ssl\cacert.pem']);
+            if ($this->caBundle !== null && is_file($this->caBundle)) {
+                $request = $request->withOptions(['verify' => $this->caBundle]);
             }
 
             $response = $request->post($url, $payload);

@@ -2,10 +2,20 @@
 
 namespace App\Services;
 
+use App\Models\SchoolProfile;
 use Illuminate\Support\Facades\DB;
 
 class SiteContentService
 {
+    private const DEFAULT_VISION = 'Unggul dalam kepribadian optimal dalam intelektual';
+
+    /** @var array{address: string, email: string, whatsapp: string} */
+    private const DEFAULT_CONTACT = [
+        'address' => 'Jl. Ketintang No. 147-151, Surabaya',
+        'email' => 'smawdsby@gmail.com',
+        'whatsapp' => '085921095353',
+    ];
+
     public const SPMB_YEAR = 'spmb.period.year';
 
     public const SPMB_STATUS = 'spmb.period.status';
@@ -27,7 +37,41 @@ class SiteContentService
 
     public function vision(): string
     {
-        return $this->get([self::VISION])[self::VISION] ?? 'Unggul dalam kepribadian optimal dalam intelektual';
+        $siteVision = $this->get([self::VISION])[self::VISION] ?? null;
+        if (is_string($siteVision) && trim($siteVision) !== '') {
+            return trim($siteVision);
+        }
+
+        $profileVision = SchoolProfile::query()->value('vision');
+        if (is_string($profileVision) && trim($profileVision) !== '') {
+            return trim($profileVision);
+        }
+
+        return self::DEFAULT_VISION;
+    }
+
+    /** @return list<array{title: string, description: string}> */
+    public function missionPoints(): array
+    {
+        $profileMission = SchoolProfile::query()->value('mission');
+        if (! is_string($profileMission) || trim($profileMission) === '') {
+            return self::MISSION;
+        }
+
+        $lines = preg_split('/\R+/u', trim($profileMission)) ?: [];
+        $points = [];
+
+        foreach ($lines as $line) {
+            $cleaned = trim((string) preg_replace('/^(?:\d+[\.\)]\s*|[-•*]\s*)/u', '', trim($line)));
+            if ($cleaned !== '') {
+                $points[] = [
+                    'title' => 'Misi '.(count($points) + 1),
+                    'description' => $cleaned,
+                ];
+            }
+        }
+
+        return $points !== [] ? $points : self::MISSION;
     }
 
     public const EDITABLE_KEYS = [
@@ -62,10 +106,12 @@ class SiteContentService
     /** @return array{address: string, email: string, whatsapp: string} */
     public function schoolContact(): array
     {
+        $profile = SchoolProfile::query()->first(['address', 'email', 'phone']);
+
         return [
-            'address' => 'Jl. Ketintang No. 147-151, Surabaya',
-            'email' => 'smawdsby@gmail.com',
-            'whatsapp' => '085921095353',
+            'address' => filled($profile?->address) ? trim((string) $profile->address) : self::DEFAULT_CONTACT['address'],
+            'email' => filled($profile?->email) ? trim((string) $profile->email) : self::DEFAULT_CONTACT['email'],
+            'whatsapp' => filled($profile?->phone) ? trim((string) $profile->phone) : self::DEFAULT_CONTACT['whatsapp'],
         ];
     }
 

@@ -22,9 +22,11 @@ class AuthController extends Controller
     {
         $identifier = trim((string) ($request->validated('email') ?? $request->validated('username')));
 
+        $escapedIdentifier = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $identifier);
+
         $admin = Admin::where('email', $identifier)
             ->orWhere('name', $identifier)
-            ->orWhere('email', 'LIKE', $identifier.'@%')
+            ->orWhereRaw("email LIKE ? ESCAPE '!'", [$escapedIdentifier.'@%'])
             ->first();
 
         if (! $admin || ! Hash::check($request->validated('password'), $admin->password)) {

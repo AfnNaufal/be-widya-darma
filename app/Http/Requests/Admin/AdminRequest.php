@@ -5,6 +5,8 @@ namespace App\Http\Requests\Admin;
 use App\Models\Admin;
 use App\Services\ImageUploadService;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 abstract class AdminRequest extends FormRequest
 {
@@ -64,7 +66,11 @@ abstract class AdminRequest extends FormRequest
             ?? ($data[$urlColumn] ?? null);
 
         if ($rawImage !== null && $rawImage !== '') {
-            $data[$urlColumn] = app(ImageUploadService::class)->uploadAndConvertToWebp($rawImage, $folder);
+            try {
+                $data[$urlColumn] = app(ImageUploadService::class)->uploadAndConvertToWebp($rawImage, $folder);
+            } catch (InvalidArgumentException $e) {
+                throw ValidationException::withMessages([$urlColumn => [$e->getMessage()]]);
+            }
         }
 
         unset($data[$altInputKey]);

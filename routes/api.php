@@ -61,7 +61,7 @@ Route::prefix('activities')->group(function () {
 Route::get('/galleries', [GalleryController::class, 'index']);
 
 // Pencatatan Kunjungan Halaman Publik (untuk Analytics Dashboard Admin)
-Route::post('/visits', [PageVisitController::class, 'store']);
+Route::post('/visits', [PageVisitController::class, 'store'])->middleware('throttle:60,1');
 
 // AI Chatbot (Dilengkapi Rate Limiter 60 request / menit sesuai NFR-04)
 Route::prefix('chat')->middleware('throttle:chatbot')->group(function () {
