@@ -10,6 +10,7 @@ use App\Models\News;
 use App\Models\Program;
 use App\Models\SchoolProfile;
 use App\Models\Spmb;
+use App\Models\Teacher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
@@ -45,8 +46,10 @@ class ChatbotService
         'guru', 'pengajar', 'pendidik', 'prestasi', 'lulusan', 'alumni', 'program',
         // SPMB / PPDB
         'spmb', 'ppdb', 'daftar', 'pendaftaran', 'syarat', 'persyaratan', 'biaya',
-        'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'kuota', 'seleksi', 'tes',
-        'ujian', 'beasiswa', 'potongan', 'murid baru', 'siswa baru',
+        'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'kuota', 'seleksi',
+        'tes masuk', 'tes seleksi', 'tes peminatan', 'ujian masuk', 'ujian',
+        'beasiswa', 'potongan', 'murid baru', 'siswa baru',
+        'staf', 'wali kelas', 'tenaga pendidik',
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
         'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
@@ -99,7 +102,7 @@ class ChatbotService
 
         $filteredInstructions = 0;
         $sanitizedText = $this->sanitize($userMessageText, $filteredInstructions);
-        $searchQuery = preg_replace('/\b(?:pendaftran|pendaftarn|pendftaran|daftr)\b/i', 'pendaftaran', $sanitizedText) ?? $sanitizedText;
+        $searchQuery = $this->normalizeSearchQuery($sanitizedText);
 
         // 2. Simpan pesan pengguna ke riwayat
         $userMessage = ChatMessage::create([
@@ -129,27 +132,45 @@ class ChatbotService
             }
         }
 
-        // 3. Cek sapaan ramah pembuka (Rule-based: langsung jawab tanpa konsumsi kuota LLM)
+        // 3. Cek sapaan ramah pembuka & respons percakapan ringan (Rule-based: hemat kuota LLM)
         if ($filteredInstructions > 0) {
             $botResponseText = 'Saya bisa membantu menjawab pertanyaan tentang SMA Widya Darma. Apa yang ingin kamu ketahui?';
             $topic = 'out_of_scope';
+        } elseif ($this->isPingOrTest($sanitizedText)) {
+            $botResponseText = 'Halo, pesanmu sudah masuk! Ada yang ingin ditanyakan tentang SMA Widya Darma? Kamu bisa tanya soal pendaftaran (SPMB), profil sekolah, atau kegiatan siswa.';
+            $topic = 'greeting';
+            $isAnswered = true;
+            $tokensUsed = 0;
         } elseif ($this->isGreetingOnly($sanitizedText)) {
             $botResponseText = 'Halo! Ada yang bisa saya bantu soal SMA Widya Darma?';
             $topic = 'greeting';
             $isAnswered = true;
             $tokensUsed = 0;
-        } elseif (preg_match('/^(?:hai+|halo+)[,\s]+(?:kak[,\s]+)?(?:boleh|mau)\s+tanya[.!?]*$/iu', $sanitizedText)) {
-            $botResponseText = 'Halo! Boleh, mau tanya apa?';
-            $topic = 'greeting';
-            $isAnswered = true;
-        } elseif (preg_match('/^(?:oke\s+)?(?:kak\s*,?\s*)?(?:makasih|terima kasih|thanks)(?:\s+(?:kak|banyak|ya))*[\p{P}\p{S}\s]*$/iu', $sanitizedText)) {
-            $botResponseText = 'Sama-sama! 😊';
-            $topic = 'thanks';
-            $isAnswered = true;
         } elseif (preg_match('/^(?:(?:hai+|halo+)[,\s]+)?(?:kak[,\s]+)?(?:mau|ingin|boleh)\s+tanya\s*(?:dong\s*)?(?:(?:soal|tentang|terkait)\s+)?(?:pendaftaran|spmb|ppdb)(?:\s+(?:sekolah|murid baru|siswa baru))?[.!?]*$/iu', $searchQuery)) {
             $botResponseText = 'Boleh! Mau tanya jadwal, syarat berkas, atau alur pendaftaran?';
             $topic = 'spmb';
             $isAnswered = true;
+        } elseif ($this->isGeneralAskOpener($searchQuery)) {
+            $botResponseText = 'Halo! Boleh, mau tanya apa seputar SMA Widya Darma?';
+            $topic = 'greeting';
+            $isAnswered = true;
+        } elseif (preg_match('/^(?:oke\s+)?(?:(?:kak|min|admin)\s*,?\s*)?(?:makasih|terima kasih|thanks|thx|tq)(?:\s+(?:kak|min|admin|banyak|ya|banget))*[\p{P}\p{S}\s]*$/iu', $sanitizedText)) {
+            $botResponseText = 'Sama-sama! 😊';
+            $topic = 'thanks';
+            $isAnswered = true;
+        } elseif ($this->isAcknowledgmentOrClosing($sanitizedText)) {
+            $botResponseText = 'Siap! Kalau nanti ada hal lain yang ingin ditanyakan tentang SMA Widya Darma, silakan chat di sini ya.';
+            $topic = 'thanks';
+            $isAnswered = true;
+        } elseif ($this->isBotCapabilityQuestion($searchQuery)) {
+            $botResponseText = 'Saya Tanya AI, asisten virtual SMA Widya Darma. Saya bisa bantu menjawab pertanyaan seputar profil & visi-misi sekolah, pendaftaran (SPMB), profil guru, ekstrakurikuler & program, berita kegiatan, serta kontak sekolah.';
+            $topic = 'greeting';
+            $isAnswered = true;
+        } elseif ($this->isUnclearMessage($sanitizedText)) {
+            $botResponseText = 'Maaf, saya belum menangkap maksud pesanmu. Kamu bisa menanyakan informasi seputar SMA Widya Darma, misalnya pendaftaran (SPMB), profil sekolah, ekstrakurikuler, atau kegiatan siswa.';
+            $topic = 'out_of_scope';
+            $isAnswered = false;
+            $tokensUsed = 0;
         } elseif (preg_match('/\b(?:jadwal|gelombang|pendaftaran|spmb)\b/iu', $searchQuery)
             && preg_match('/\b(?:bertentangan|berbeda|beda|tapi|tetapi)\b/iu', $searchQuery)
             && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
@@ -179,7 +200,7 @@ class ChatbotService
         } elseif (! $this->isSchoolTopic($searchQuery)
             && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)\b/iu', $searchQuery)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
-            $botResponseText = 'Saya bisa bantu soal SMA Widya Darma, misalnya pendaftaran, kegiatan, atau kontak sekolah.';
+            $botResponseText = 'Maaf, saya belum bisa membantu pertanyaan di luar informasi SMA Widya Darma. Kalau mau tanya soal pendaftaran (SPMB), profil, ekstrakurikuler, atau kegiatan sekolah, silakan tulis di sini ya.';
             $topic = 'out_of_scope';
             $isAnswered = false;
             $tokensUsed = 0;
@@ -198,7 +219,7 @@ class ChatbotService
                 $isAnswered = true;
             } elseif (! $matchedKnowledge && $websiteMatch['context'] === '') {
                 // Sesuai SDD: Jika tidak ada data di kedua sumber, jangan panggil Gemini (hemat token & hindari halusinasi)
-                $botResponseText = 'Saya belum menemukan informasi resminya. Untuk memastikan, kamu bisa menghubungi pihak sekolah lewat halaman Kontak.';
+                $botResponseText = 'Maaf, saya belum menemukan informasi resmi mengenai hal tersebut di data sekolah. Untuk memastikan, kamu bisa menghubungi pihak sekolah lewat halaman Kontak.';
                 $topic = 'unknown';
                 $isAnswered = false;
                 $tokensUsed = 0;
@@ -420,57 +441,181 @@ class ChatbotService
     }
 
     /**
-     * Menilai apakah pertanyaan seputar sekolah atau sapaan relevan (Rule-based).
+     * Normalisasi typo umum & bahasa sehari-hari untuk kebutuhan pencocokan topik/pencarian.
+     */
+    protected function normalizeSearchQuery(string $text): string
+    {
+        $patterns = [
+            '/\b(?:pendaftran|pendaftarn|pendftaran|daftr)\b/iu' => 'pendaftaran',
+            '/\b(?:eskul|exkul)\b/iu' => 'ekskul',
+            '/\bvisimisi\b/iu' => 'visi misi',
+            '/\bnomer\b/iu' => 'nomor',
+            '/\bpsb\b/iu' => 'spmb',
+            '/\bnanya\b/iu' => 'tanya',
+        ];
+
+        return preg_replace(array_keys($patterns), array_values($patterns), $text) ?? $text;
+    }
+
+    /**
+     * Menilai apakah pertanyaan seputar sekolah atau sapaan relevan (Rule-based dengan batas kata).
      */
     public function isSchoolTopic(string $query): bool
     {
         $normalized = strtolower($query);
 
-        // Jika mengandung sapaan
+        // Jika mengandung sapaan utuh
         foreach ($this->greetings as $greeting) {
-            if (str_contains($normalized, $greeting)) {
+            if (preg_match('/\b'.preg_quote($greeting, '/').'\b/iu', $normalized) === 1) {
                 return true;
             }
         }
 
-        // Jika mengandung kata kunci sekolah
+        // Jika mengandung kata kunci sekolah utuh
         foreach ($this->schoolKeywords as $keyword) {
-            if (str_contains($normalized, $keyword)) {
+            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/iu', $normalized) === 1) {
                 return true;
             }
-        }
-
-        // Pertanyaan pendek umum (misal: "ada apa saja?", "kapan dimulai?") tetap diperiksa ke KB
-        if (mb_strlen($normalized) <= 25 && (str_contains($normalized, '?') || str_contains($normalized, 'apa'))) {
-            return true;
         }
 
         return false;
     }
 
     /**
-     * Memeriksa apakah input hanya berupa sapaan tanpa pertanyaan spesifik.
+     * Memeriksa apakah input berupa pesan uji koneksi / ping seperti "tes", "tes tes tes", "ping", atau "cek".
      */
-    protected function isGreetingOnly(string $query): bool
+    protected function isPingOrTest(string $query): bool
     {
-        $words = preg_split('/\s+/', trim(strtolower($query), " \t\n\r!?., "), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $cleaned = trim(strtolower($query), " \t\n\r!?.,:;\"'-");
+        $words = preg_split('/\s+/', $cleaned, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
-        if (count($words) === 0 || count($words) > 3) {
+        if (count($words) === 0 || count($words) > 4) {
             return false;
         }
 
+        $allowed = ['tes', 'test', 'testing', 'ping', 'cek', 'check', 'p', '123', '1234', 'halo', 'hai'];
+        $triggers = ['tes', 'test', 'testing', 'ping', 'cek', 'check', 'p'];
+        $hasTrigger = false;
+
         foreach ($words as $word) {
-            $word = rtrim($word, '!?.,');
+            $normalizedWord = trim($word, '!?.,:;');
+            if (! in_array($normalizedWord, $allowed, true)) {
+                return false;
+            }
+            if (in_array($normalizedWord, $triggers, true)) {
+                $hasTrigger = true;
+            }
+        }
+
+        return $hasTrigger;
+    }
+
+    /**
+     * Memeriksa apakah input hanya berupa sapaan tanpa pertanyaan spesifik (mendukung panggilan santai).
+     */
+    protected function isGreetingOnly(string $query): bool
+    {
+        $words = preg_split('/\s+/', trim(strtolower($query), " \t\n\r!?.,:; "), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        if (count($words) === 0 || count($words) > 5) {
+            return false;
+        }
+
+        $greetingWords = ['pagi', 'siang', 'sore', 'malam', 'assalamualaikum', "assalamu'alaikum", 'permisi', 'punten'];
+        $salutations = ['selamat', 'wr', 'wb', 'warahmatullahi', 'wabarakatuh', 'kak', 'min', 'admin', 'bot', 'ai', 'pak', 'bu', 'mas', 'mbak'];
+        $hasGreeting = false;
+
+        foreach ($words as $word) {
+            $word = trim($word, '!?.,:;');
             if (preg_match('/^(?:halo+|hai+|hello+|hey+|hei+)$/', $word) === 1) {
+                $hasGreeting = true;
+
                 continue;
             }
 
-            if (! in_array($word, ['pagi', 'siang', 'sore', 'malam', 'assalamualaikum', "assalamu'alaikum", 'permisi', 'selamat'], true)) {
+            if (in_array($word, $greetingWords, true)) {
+                $hasGreeting = true;
+
+                continue;
+            }
+
+            if (! in_array($word, $salutations, true)) {
                 return false;
             }
         }
 
-        return true;
+        return $hasGreeting;
+    }
+
+    /**
+     * Memeriksa apakah input berupa pembuka permintaan bertanya secara umum.
+     */
+    protected function isGeneralAskOpener(string $query): bool
+    {
+        return preg_match('/^(?:(?:hai+|halo+|permisi|min|admin|kak)[,\s]+)*(?:(?:kak|min|admin)[,\s]+)?(?:boleh|mau|ingin)\s+tanya(?:\s+(?:dong|gak|ga|ya|nih|sebentar|dulu))*[\p{P}\s]*$/iu', trim($query)) === 1
+            || preg_match('/^(?:permisi[,\s]+)?ada\s+yang\s+(?:mau|ingin)\s+(?:saya|aku)\s+tanyakan[\p{P}\s]*$/iu', trim($query)) === 1;
+    }
+
+    /**
+     * Memeriksa apakah input berupa konfirmasi atau penutup singkat.
+     */
+    protected function isAcknowledgmentOrClosing(string $query): bool
+    {
+        $cleaned = trim(strtolower($query), " \t\n\r!?.,:; ");
+        if ($cleaned === '') {
+            return false;
+        }
+
+        $cleaned = preg_replace('/\boh\s+(?:gitu|begitu)\b/u', 'paham', $cleaned) ?? $cleaned;
+        $words = preg_split('/\s+/', $cleaned, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($words) === 0 || count($words) > 5) {
+            return false;
+        }
+
+        $acks = ['oke', 'ok', 'okey', 'siap', 'baik', 'sip', 'mantap', 'paham', 'mengerti', 'noted', 'daaah', 'dadah', 'bye'];
+        $fillers = ['kak', 'min', 'admin', 'ya', 'deh', 'nih', 'dong'];
+        $hasAck = false;
+
+        foreach ($words as $word) {
+            if (in_array($word, $acks, true)) {
+                $hasAck = true;
+
+                continue;
+            }
+            if (! in_array($word, $fillers, true)) {
+                return false;
+            }
+        }
+
+        return $hasAck;
+    }
+
+    /**
+     * Memeriksa apakah pengunjung menanyakan identitas atau kemampuan chatbot.
+     */
+    protected function isBotCapabilityQuestion(string $query): bool
+    {
+        $cleaned = trim($query);
+
+        return preg_match('/^(?:kamu\s+siapa|siapa\s+kamu|ini\s+(?:bot|ai)(?:\s+ya|\s+bukan)?|apa\s+itu\s+tanya\s+ai)[\p{P}\s]*$/iu', $cleaned) === 1
+            || preg_match('/\b(?:bisa\s+bantu\s+apa|bisa\s+tanya\s+apa|fitur\s+apa|menu\s+apa|apa\s+yang\s+bisa\s+kamu\s+bantu)\b/iu', $cleaned) === 1;
+    }
+
+    /**
+     * Memeriksa apakah input tidak bermakna (hanya simbol/angka atau tawa saja).
+     */
+    protected function isUnclearMessage(string $query): bool
+    {
+        $trimmed = trim($query);
+        if ($trimmed === '') {
+            return true;
+        }
+
+        if (preg_match('/\p{L}/u', $trimmed) !== 1) {
+            return true;
+        }
+
+        return preg_match('/^(?:(?:wk)+w?|(?:ha)+h?|(?:he)+h?|(?:hi)+h?)(?:\s+(?:(?:wk)+w?|(?:ha)+h?|(?:he)+h?|(?:hi)+h?))*[\p{P}\s]*$/iu', $trimmed) === 1;
     }
 
     /**
@@ -665,6 +810,7 @@ class ChatbotService
         $sources = [
             'profil' => fn () => $this->fetchSchoolProfileContext($cleanQuery, $keywords),
             'spmb' => fn () => $this->fetchSpmbContext($cleanQuery, $keywords),
+            'guru' => fn () => $this->fetchTeacherContext($cleanQuery, $keywords),
             'ekskul' => fn () => $this->fetchExtracurricularContext($cleanQuery, $keywords),
             'program' => fn () => $this->fetchProgramContext($cleanQuery, $keywords),
             'berita' => fn () => $this->fetchNewsContext($cleanQuery, $keywords),
@@ -893,6 +1039,45 @@ class ChatbotService
         }
 
         return "Informasi SPMB Aktif:\n".implode("\n---\n", $entries);
+    }
+
+    /**
+     * Mengambil konteks publik direktori guru & tenaga pendidik (tanpa data pribadi).
+     *
+     * @param  array<int, string>  $keywords
+     */
+    protected function fetchTeacherContext(string $cleanQuery, array $keywords): ?string
+    {
+        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf'];
+
+        if (! $this->containsAny($cleanQuery, $teacherTriggers)) {
+            return null;
+        }
+
+        $total = Teacher::count();
+        if ($total === 0) {
+            return null;
+        }
+
+        $items = Teacher::query()
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->limit(15)
+            ->get(['name', 'role', 'bio']);
+
+        $entries = [];
+        foreach ($items as $item) {
+            $parts = array_filter([
+                $item->name,
+                $item->role ? "Peran: {$item->role}" : null,
+                $item->bio ? Str::limit(trim(strip_tags($item->bio)), 120) : null,
+            ]);
+            $entries[] = '- '.implode(' | ', $parts);
+        }
+
+        return "Daftar Guru & Tenaga Pendidik (Total terdaftar: {$total}):\n"
+            .implode("\n", $entries)
+            ."\nLihat halaman Profil Guru untuk daftar lengkapnya.";
     }
 
     /**
