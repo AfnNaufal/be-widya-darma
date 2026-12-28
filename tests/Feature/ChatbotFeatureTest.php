@@ -1517,6 +1517,107 @@ class ChatbotFeatureTest extends TestCase
         $this->assertSame('Pentas Seni & Gelar Karya Siswa 2026.', $result['text']);
     }
 
+    public function test_slang_fuzzy_typos_and_bilingual_english_queries_are_handled(): void
+    {
+        $admin = Admin::create(['name' => 'Admin lang', 'email' => 'lang@example.test', 'password' => Str::random(36)]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'profil',
+            'title' => 'Akreditasi dan Siswa',
+            'content' => 'SMA Widya Darma memiliki Akreditasi B dengan 140 siswa aktif.',
+            'is_active' => true,
+        ]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'fasilitas',
+            'title' => 'Fasilitas Sekolah',
+            'content' => 'Tersedia laboratorium komputer, AC, dan Wi-Fi.',
+            'is_active' => true,
+        ]);
+        Extracurricular::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Karawitan',
+            'description' => 'Seni musik tradisional Nusantara.',
+        ]);
+        Teacher::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Rina Fisika',
+            'role' => 'Guru Mapel',
+            'subject' => 'Fisika',
+            'sort_order' => 1,
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->times(2)
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Jl. Ketintang No. 147-151, Surabaya'))
+                ->andReturn(['success' => false, 'tokens_used' => 0]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, '140 siswa') || str_contains($ctx, 'Akreditasi B'))
+                ->andReturn(['success' => true, 'text' => 'Akreditasi B dan 140 siswa.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'laboratorium komputer'))
+                ->andReturn(['success' => true, 'text' => 'Tersedia laboratorium komputer.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->times(3)
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Karawitan'))
+                ->andReturn(['success' => true, 'text' => 'Ada ekstrakurikuler Karawitan.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'Who teaches physics?'
+                    && str_contains($ctx, 'Rina Fisika'))
+                ->andReturn(['success' => true, 'text' => 'Rina Fisika teaches physics.', 'tokens_used' => 20, 'error' => null]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        // Heavy Indonesian slang
+        $this->postJson('/api/chat/send', ['message' => 'sklhnya dmn kak?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'kontak')
+            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya.');
+        $this->postJson('/api/chat/send', ['message' => 'brp siswa sklh ini?'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+        $this->postJson('/api/chat/send', ['message' => 'ekskul yg ada ap aj?'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+
+        // Fuzzy typo tolerance
+        $this->postJson('/api/chat/send', ['message' => 'akreditas sekolah'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+        $this->postJson('/api/chat/send', ['message' => 'fasiltas skolah'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+        $this->postJson('/api/chat/send', ['message' => 'labolatorium komputer'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+        $this->postJson('/api/chat/send', ['message' => 'ada karawitn ga?'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+
+        // Full English queries
+        $this->postJson('/api/chat/send', ['message' => 'Hello!'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'greeting')
+            ->assertJsonPath('data.bot_response', 'Hello! How can I help you with information about SMA Widya Darma?');
+        $this->postJson('/api/chat/send', ['message' => 'Where is SMA Widya Darma located?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'kontak');
+        $this->postJson('/api/chat/send', ['message' => 'What extracurriculars are available?'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+        $this->postJson('/api/chat/send', ['message' => 'Who teaches physics?'], $headers)
+            ->assertOk()->assertJsonPath('data.is_answered', true);
+
+        $enOutOfScope = $this->postJson('/api/chat/send', ['message' => 'How to make dalgona coffee?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'out_of_scope')
+            ->assertJsonPath('data.tokens_used', 0)
+            ->json('data.bot_response');
+        $this->assertStringContainsString('Sorry, I can only help', $enOutOfScope);
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
