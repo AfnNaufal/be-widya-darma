@@ -898,6 +898,41 @@ class ChatbotFeatureTest extends TestCase
             ->assertJsonPath('data.publications.0.slug', 'juara-lomba-sains');
     }
 
+    public function test_well_being_greetings_return_greeting_and_non_school_topics_are_excluded_from_admin_topics(): void
+    {
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('generateAnswer'));
+
+        foreach (['apa kabar?', 'halo apa kabar', 'gimana kabarnya?'] as $message) {
+            $this->postJson('/api/chat/send', ['message' => $message], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'greeting')
+                ->assertJsonPath('data.is_answered', true)
+                ->assertJsonPath('data.tokens_used', 0);
+        }
+
+        $this->postJson('/api/chat/send', ['message' => 'makasih kak'], $headers)->assertOk();
+        $this->postJson('/api/chat/send', ['message' => 'bundir'], $headers)->assertOk();
+        $this->postJson('/api/chat/send', ['message' => 'Apa visi sekolah?'], $headers)->assertOk();
+
+        $adminToken = Str::random(64);
+        Admin::create([
+            'name' => 'Admin topik',
+            'email' => 'topik@example.test',
+            'password' => Str::random(36),
+            'api_token' => hash('sha256', $adminToken),
+            'api_token_expires_at' => now()->addHour(),
+        ]);
+
+        $topics = collect($this->getJson('/api/admin/chat-history', ['Authorization' => 'Bearer '.$adminToken])
+            ->assertOk()
+            ->json('data.topics'))
+            ->pluck('topic')
+            ->all();
+
+        $this->assertSame(['visi_misi'], $topics);
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {

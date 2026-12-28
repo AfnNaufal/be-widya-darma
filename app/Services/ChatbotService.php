@@ -151,6 +151,11 @@ class ChatbotService
             $topic = 'greeting';
             $isAnswered = true;
             $tokensUsed = 0;
+        } elseif ($this->isWellBeingGreeting($sanitizedText)) {
+            $botResponseText = 'Halo! Kabar baik, terima kasih sudah menyapa. Ada yang bisa saya bantu seputar SMA Widya Darma?';
+            $topic = 'greeting';
+            $isAnswered = true;
+            $tokensUsed = 0;
         } elseif (preg_match('/^(?:(?:hai+|halo+)[,\s]+)?(?:kak[,\s]+)?(?:mau|ingin|boleh)\s+tanya\s*(?:dong\s*)?(?:(?:soal|tentang|terkait)\s+)?(?:pendaftaran|spmb|ppdb)(?:\s+(?:sekolah|murid baru|siswa baru))?[.!?]*$/iu', $searchQuery)) {
             $botResponseText = 'Boleh! Mau tanya jadwal, syarat berkas, atau alur pendaftaran?';
             $topic = 'spmb';
@@ -321,7 +326,8 @@ class ChatbotService
 
     private function isPublicationQuestion(string $question): bool
     {
-        return preg_match('/\b(?:(?:berita|publikasi|galeri kegiatan|prestasi|juara|medali|penghargaan|jurnal|karya)(?:nya)?|kabar|kegiatan terbaru|acara terbaru)\b/iu', $question) === 1
+        return preg_match('/\b(?:apa\s+kabar|(?:gimana|bagaimana)\s+kabarnya)\b/iu', $question) !== 1
+            && preg_match('/\b(?:(?:berita|publikasi|galeri kegiatan|prestasi|juara|medali|penghargaan|jurnal|karya)(?:nya)?|kabar|kegiatan terbaru|acara terbaru)\b/iu', $question) === 1
             && preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question) !== 1;
     }
 
@@ -554,6 +560,14 @@ class ChatbotService
         }
 
         return $hasGreeting;
+    }
+
+    /**
+     * Memeriksa sapaan menanyakan kabar agar tidak salah diarahkan ke katalog berita.
+     */
+    protected function isWellBeingGreeting(string $query): bool
+    {
+        return preg_match('/^(?:(?:halo+|hai+|permisi|pagi|siang|sore|malam|kak|min|admin)[,\s]+)*(?:apa\s+kabar|(?:gimana|bagaimana)\s+kabarnya)(?:\s+(?:kak|min|admin|hari\s+ini))?[\p{P}\s]*$/iu', trim($query)) === 1;
     }
 
     /**

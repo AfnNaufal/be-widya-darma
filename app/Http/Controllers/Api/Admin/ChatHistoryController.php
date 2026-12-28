@@ -47,7 +47,7 @@ class ChatHistoryController extends Controller
         $normalized = "LOWER(TRIM(REPLACE(REPLACE(REPLACE(question.message, '?', ''), '!', ''), '.', '')))";
         $popular = $questions->where('question.created_at', '>=', now()->subDays(30))
             ->whereRaw("$normalized <> ''")
-            ->selectRaw("MIN(question.message) as question, COUNT(*) as total")
+            ->selectRaw('MIN(question.message) as question, COUNT(*) as total')
             ->groupByRaw($normalized)
             ->orderByDesc('total')
             ->orderBy('question')
@@ -58,7 +58,7 @@ class ChatHistoryController extends Controller
             ->where('reply.sender', 'bot')
             ->where('question.sender', 'user')
             ->where('question.created_at', '>=', now()->subDays(30))
-            ->whereNotIn('reply.topic', ['greeting', 'out_of_scope', 'unknown', ''])
+            ->whereNotIn('reply.topic', ['greeting', 'thanks', 'safety_crisis', 'out_of_scope', 'unknown', ''])
             ->selectRaw('LOWER(reply.topic) as topic, COUNT(DISTINCT question.message_id) as total')
             ->groupByRaw('LOWER(reply.topic)')
             ->orderByDesc('total')->orderBy('topic')->limit(10)->get();
