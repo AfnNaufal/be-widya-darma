@@ -126,13 +126,20 @@ class ChatbotService
         $isAnswered = false;
         $tokensUsed = 0;
         $publications = new Collection;
-        if (preg_match('/^(?:terus|lalu|kalau|dan)\b.{0,65}\b(?:foto\w*|latar\w*|berkas\w*|syarat\w*)\b/iu', $searchQuery)) {
+        $inheritedTopic = null;
+        if ($this->isContextualFollowUp($searchQuery)) {
             $lastTopic = ChatMessage::where('session_id', $session->session_id)
-                ->where('sender', 'bot')->where('is_answered', true)
-                ->whereNotIn('topic', ['greeting', 'thanks'])
-                ->orderByDesc('message_id')->value('topic');
-            if ($lastTopic === 'spmb') {
-                $searchQuery = 'SPMB '.$searchQuery;
+                ->where('sender', 'bot')
+                ->where('is_answered', true)
+                ->whereNotIn('topic', ['greeting', 'thanks', 'safety_crisis', 'out_of_scope', 'unknown'])
+                ->orderByDesc('message_id')
+                ->value('topic');
+            if (is_string($lastTopic) && trim($lastTopic) !== '') {
+                $inheritedTopic = $lastTopic;
+                $topicPrefix = $lastTopic === 'spmb' ? 'SPMB' : $lastTopic;
+                if (! str_contains(strtolower($searchQuery), strtolower($topicPrefix))) {
+                    $searchQuery = $topicPrefix.' '.$searchQuery;
+                }
             }
         }
 
@@ -209,9 +216,11 @@ class ChatbotService
             $isAnswered = true;
         } elseif ($this->isPublicationQuestion($searchQuery)) {
             $topic = 'berita';
-            [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText);
+            $recentHistory = $this->recentHistory($session, $userMessage->message_id);
+            [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText, $recentHistory);
             $isAnswered = $publications->isNotEmpty();
-        } elseif (! $this->isSchoolTopic($searchQuery)
+        } elseif ($inheritedTopic === null
+            && ! $this->isSchoolTopic($searchQuery)
             && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)(?:nya)?\b/iu', $searchQuery)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
             $botResponseText = 'Maaf, saya belum bisa membantu pertanyaan di luar informasi SMA Widya Darma. Kalau mau tanya soal pendaftaran (SPMB), profil, ekstrakurikuler, atau kegiatan sekolah, silakan tulis di sini ya.';
@@ -241,25 +250,14 @@ class ChatbotService
             } else {
                 // 6. Konteks ditemukan: gabungkan kedua sumber yang tersedia dan minta Gemini menghasilkan jawaban natural
                 $kbId = $matchedKnowledge?->kb_id;
-                $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic']);
+                $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic'] ?? $inheritedTopic);
                 $context = $this->buildCombinedContext(
                     $websiteMatch['official_fallback'] ? null : $matchedKnowledgeItems,
                     $websiteMatch['context'],
                 );
 
                 // Ambil hingga 4 pesan sebelumnya untuk multi-turn context
-                $recentHistory = ChatMessage::where('session_id', $session->session_id)
-                    ->where('message_id', '!=', $userMessage->message_id)
-                    ->orderBy('message_id', 'desc')
-                    ->take(4)
-                    ->get()
-                    ->reverse()
-                    ->map(fn (ChatMessage $msg) => [
-                        'role' => $msg->sender === 'user' ? 'user' : 'model',
-                        'message' => $msg->message,
-                    ])
-                    ->values()
-                    ->toArray();
+                $recentHistory = $this->recentHistory($session, $userMessage->message_id);
 
                 $question = str_starts_with($searchQuery, 'SPMB ') ? $searchQuery : $sanitizedText;
                 $geminiResult = $this->geminiService->generateAnswer($question, $context, $recentHistory);
@@ -336,8 +334,46 @@ class ChatbotService
             && preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question) !== 1;
     }
 
-    /** @return array{string, Collection<int, News>, int} */
-    private function answerPublicationQuestion(string $question): array
+    /**
+     * Mengambil hingga 4 pesan terakhir dalam sesi untuk konteks percakapan multi-turn.
+     *
+     * @return array<int, array{role: string, message: string}>
+     */
+    private function recentHistory(ChatSession $session, int $excludeMessageId): array
+    {
+        return ChatMessage::where('session_id', $session->session_id)
+            ->where('message_id', '!=', $excludeMessageId)
+            ->orderBy('message_id', 'desc')
+            ->take(4)
+            ->get()
+            ->reverse()
+            ->map(fn (ChatMessage $msg) => [
+                'role' => $msg->sender === 'user' ? 'user' : 'model',
+                'message' => $msg->message,
+            ])
+            ->values()
+            ->toArray();
+    }
+
+    /**
+     * Memeriksa apakah pertanyaan singkat merupakan kelanjutan dari topik percakapan sebelumnya.
+     */
+    protected function isContextualFollowUp(string $query): bool
+    {
+        $trimmed = trim($query);
+        if ($trimmed === '' || mb_strlen($trimmed) > 100) {
+            return false;
+        }
+
+        return preg_match('/^(?:terus|lalu|kalau|kalo|dan)\b.{0,65}\b(?:foto\w*|latar\w*|berkas\w*|syarat\w*)\b/iu', $trimmed) === 1
+            || preg_match('/\b(?:lebih\s+detail|detailnya|rinciannya|jelaskan\s+(?:lebih|lagi)|jelasin\s+(?:lebih|lagi)|maksudnya|contohnya|ada\s+lagi|apa\s+lagi|selain\s+itu|yang\s+tadi|yang\s+itu|soal\s+itu|terus\s+gimana|lalu\s+gimana|bagaimana\s+caranya|gimana\s+caranya|caranya\s+gimana|hari\s+apa|jam\s+berapa|kapan\s+(?:aja|saja|latihannya)|siapa\s+pembinanya|berapa\s+kuotanya|(?:di\s*mana)\s+tempatnya)\b/iu', $trimmed) === 1;
+    }
+
+    /**
+     * @param  array<int, array{role: string, message: string}>  $recentHistory
+     * @return array{string, Collection<int, News>, int}
+     */
+    private function answerPublicationQuestion(string $question, array $recentHistory = []): array
     {
         $catalog = News::published()->orderByDesc('published_at')->orderByDesc('created_at')
             ->orderByDesc('news_id')->limit(40)->get()->keyBy('news_id');
@@ -356,9 +392,14 @@ class ChatbotService
         $result = $this->geminiService->generateAnswer(
             $question,
             $this->buildCombinedContext(null, "Katalog publikasi resmi Galeri Kegiatan:\n".$entries),
+            $recentHistory,
             selectPublications: true,
         );
-        $response = $result['success'] ? json_decode($result['text'], true) : null;
+        if (! $result['success']) {
+            return ['Mohon maaf, layanan asisten sedang mengalami gangguan sementara. Silakan coba lagi beberapa saat atau lihat langsung halaman Galeri Kegiatan.', new Collection, 0];
+        }
+
+        $response = json_decode($result['text'], true);
         $ids = $response['publication_ids'] ?? null;
         $answer = $response['answer'] ?? null;
         if (! is_string($answer) || trim($answer) === '' || ! is_array($ids) || ! array_is_list($ids)

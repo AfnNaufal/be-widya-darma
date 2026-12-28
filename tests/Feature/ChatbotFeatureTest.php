@@ -1081,6 +1081,88 @@ class ChatbotFeatureTest extends TestCase
             ->assertJsonPath('data.topic', 'unknown');
     }
 
+    public function test_multi_turn_follow_up_inherits_previous_topic_and_handles_publication_service_error(): void
+    {
+        $this->seedKnowledge();
+        $admin = Admin::query()->firstOrFail();
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'fasilitas',
+            'title' => 'Fasilitas Kelas',
+            'content' => 'SMA Widya Darma memiliki 20 ruang kelas ber-AC.',
+            'is_active' => true,
+        ]);
+        News::create([
+            'admin_id' => $admin->admin_id,
+            'title' => 'Berita Uji',
+            'slug' => 'berita-uji',
+            'category' => 'Berita',
+            'content' => 'Isi berita uji.',
+            'status' => 'Terbit',
+            'published_at' => now()->subDay(),
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Pramuka'))
+                ->andReturn(['success' => true, 'text' => 'Ada Pramuka, Basket, dan Futsal.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx, array $history) => str_contains($ctx, 'Pramuka')
+                    && count($history) === 2)
+                ->andReturn(['success' => true, 'text' => 'Jadwal latihan menyesuaikan masing-masing ekskul.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, '20 ruang kelas ber-AC'))
+                ->andReturn(['success' => true, 'text' => 'Ada 20 ruang kelas ber-AC.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx, array $history) => str_contains($ctx, '20 ruang kelas ber-AC')
+                    && count($history) === 4)
+                ->andReturn(['success' => true, 'text' => 'Seluruh ruang kelas dilengkapi AC.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn ($q, $ctx, $history, $selectPublications) => $selectPublications)
+                ->andReturn(['success' => false, 'text' => '', 'tokens_used' => 0, 'error' => 'Timeout']);
+        });
+
+        // Fresh session follow-up without prior school topic stays out_of_scope
+        $freshHeaders = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->postJson('/api/chat/send', ['message' => 'ada lagi?'], $freshHeaders)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'out_of_scope');
+
+        // Multi-turn ekskul & custom KB category (fasilitas)
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->postJson('/api/chat/send', ['message' => 'Apa saja ekstrakurikuler di SMA Widya Darma?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'ekskul');
+        $this->postJson('/api/chat/send', ['message' => 'hari apa dan jam berapa latihannya?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'ekskul')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'berapa ruangan kelas di sma widya darma'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'fasilitas');
+        $this->postJson('/api/chat/send', ['message' => 'bisa jelaskan lebih detail?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'fasilitas')
+            ->assertJsonPath('data.is_answered', true);
+
+        // Publication service error returns distinct temporary outage message
+        $errorResponse = $this->postJson('/api/chat/send', ['message' => 'ada berita terbaru apa?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'berita')
+            ->assertJsonPath('data.is_answered', false);
+        $this->assertStringContainsString('gangguan sementara', $errorResponse->json('data.bot_response'));
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
