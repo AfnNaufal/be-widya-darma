@@ -1054,6 +1054,33 @@ class ChatbotFeatureTest extends TestCase
             ->assertJsonPath('data.is_answered', true);
     }
 
+    public function test_hp_and_kota_do_not_collide_with_contact_and_language_variants_are_handled(): void
+    {
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('generateAnswer'));
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        $this->postJson('/api/chat/send', ['message' => 'Apakah siswa boleh bawa HP ke sekolah?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'unknown');
+
+        $this->postJson('/api/chat/send', ['message' => 'Apakah siswa dari luar kota bisa mendaftar?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'unknown');
+
+        foreach (['kak saya mau tanya', 'aku mau nanya dong', 'kamu ini siapa?', 'tanya ai itu apa?'] as $message) {
+            $this->postJson('/api/chat/send', ['message' => $message], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'greeting')
+                ->assertJsonPath('data.is_answered', true)
+                ->assertJsonPath('data.tokens_used', 0);
+        }
+
+        $this->postJson('/api/chat/send', ['message' => 'seragamnya apa aja?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'unknown');
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {

@@ -39,26 +39,28 @@ class ChatbotService
      */
     protected array $schoolKeywords = [
         // Identitas & Umum
-        'sma', 'widya', 'darma', 'sekolah', 'profil', 'visi', 'misi', 'sejarah',
+        'sma', 'widya', 'darma', 'sekolah', 'school', 'profil', 'visi', 'vision', 'misi', 'mission', 'sejarah',
         'akreditasi', 'kepala sekolah', 'kepsek', 'struktur', 'organisasi', 'informasi', 'info',
         // Akademik & Program
         'jurusan', 'ipa', 'ips', 'bahasa', 'kurikulum', 'merdeka', 'kelas', 'pelajaran',
+        'jam masuk', 'jam pulang', 'jam belajar', 'jam sekolah', 'seragam', 'tata tertib', 'peraturan',
         'guru', 'pengajar', 'pendidik', 'prestasi', 'lulusan', 'alumni', 'program',
         // SPMB / PPDB
-        'spmb', 'ppdb', 'daftar', 'pendaftaran', 'syarat', 'persyaratan', 'biaya',
-        'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'kuota', 'seleksi',
+        'spmb', 'ppdb', 'daftar', 'mendaftar', 'pendaftaran', 'syarat', 'persyaratan', 'requirements', 'biaya', 'fee', 'tuition',
+        'spp', 'uang', 'formulir', 'jadwal', 'schedule', 'gelombang', 'kuota', 'seleksi',
         'tes masuk', 'tes seleksi', 'tes peminatan', 'ujian masuk', 'ujian',
-        'beasiswa', 'potongan', 'murid baru', 'siswa baru',
+        'beasiswa', 'potongan', 'murid', 'murid baru', 'siswa', 'siswa baru',
         'staf', 'wali kelas', 'tenaga pendidik', 'teacher', 'principal', 'registration', 'admission',
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'extracurricular', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
         'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
-        'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan', 'kegiatan',
+        'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan',
+        'aula', 'uks', 'bk', 'guru bk', 'bimbingan konseling', 'konseling', 'parkir', 'wifi', 'kegiatan',
         // Berita & Pengumuman
         'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
         'kontak', 'contact', 'contact person', 'cp', 'narahubung', 'humas', 'hubungi',
-        'alamat', 'address', 'lokasi', 'location', 'telepon', 'telp', 'hp', 'phone',
+        'alamat', 'address', 'lokasi', 'location', 'telepon', 'telp', 'no hp', 'nomor hp', 'phone',
         'call center', 'customer service', 'wa', 'whatsapp', 'email', 'instagram', 'ig',
         'sosmed', 'media sosial', 'peta', 'maps', 'gmaps', 'google maps', 'jam kerja', 'jam buka',
     ];
@@ -188,7 +190,7 @@ class ChatbotService
             && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
             $botResponseText = 'Kalau judul dan tabel SPMB menampilkan status yang berbeda, jadwal aktifnya perlu dikonfirmasi. Silakan tanyakan ke panitia lewat WhatsApp sekolah.';
             $topic = 'spmb';
-        } elseif (preg_match('/\b(?:alamat|address|lokasi|location|kota|g?maps|google\s+maps|whats[ .-]?app|wa|e-?mail|kontak|contact(?:\s+person)?|cp|narahubung|humas|telepon|telp|hp|phone|call\s+center|customer\s+service)(?:nya)?\b/iu', $searchQuery)
+        } elseif (preg_match('/\b(?:alamat|address|lokasi|location|(?:di\s+)?kota\s+mana|g?maps|google\s+maps|whats[ .-]?app|wa|e-?mail|kontak|contact(?:\s+person)?|cp|narahubung|humas|telepon|telp|(?:no\.?|nomor)\s+hp|phone|call\s+center|customer\s+service)(?:nya)?\b/iu', $searchQuery)
             && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)(?:nya)?\b/iu', $searchQuery)) {
             [$botResponseText, $tokensUsed] = $this->answerContactQuestion($sanitizedText);
             $topic = 'kontak';
@@ -313,9 +315,9 @@ class ChatbotService
         $email = "Email sekolah: {$contact['email']}.";
         $whatsapp = "WhatsApp resmi sekolah: {$contact['whatsapp']}.";
         $facts = array_filter([
-            preg_match('/\b(?:alamat|address|lokasi|location|kota|di mana|dimana|g?maps|google\s+maps)(?:nya)?\b/iu', $question) ? $address : null,
+            preg_match('/\b(?:alamat|address|lokasi|location|(?:di\s+)?kota\s+mana|di mana|dimana|g?maps|google\s+maps)(?:nya)?\b/iu', $question) ? $address : null,
             preg_match('/\be-?mail(?:nya)?\b/iu', $question) ? $email : null,
-            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp|hp|phone|contact(?:\s+person)?|cp|narahubung|humas|call\s+center|customer\s+service)(?:nya)?\b/iu', $question) ? $whatsapp : null,
+            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp|(?:no\.?|nomor)\s+hp|phone|contact(?:\s+person)?|cp|narahubung|humas|call\s+center|customer\s+service)(?:nya)?\b/iu', $question) ? $whatsapp : null,
         ]);
         $facts = $facts ?: [$whatsapp];
         $fallback = implode(' ', $facts);
@@ -578,7 +580,7 @@ class ChatbotService
      */
     protected function isGeneralAskOpener(string $query): bool
     {
-        return preg_match('/^(?:(?:hai+|halo+|permisi|min|admin|kak)[,\s]+)*(?:(?:kak|min|admin)[,\s]+)?(?:boleh|mau|ingin)\s+tanya(?:\s+(?:dong|gak|ga|ya|nih|sebentar|dulu))*[\p{P}\s]*$/iu', trim($query)) === 1
+        return preg_match('/^(?:(?:hai+|halo+|permisi|min|admin|kak)[,\s]+)*(?:(?:kak|min|admin)[,\s]+)?(?:(?:saya|aku)\s+)?(?:boleh|mau|ingin)\s+tanya(?:\s+(?:dong|gak|ga|ya|nih|sebentar|dulu))*[\p{P}\s]*$/iu', trim($query)) === 1
             || preg_match('/^(?:permisi[,\s]+)?ada\s+yang\s+(?:mau|ingin)\s+(?:saya|aku)\s+tanyakan[\p{P}\s]*$/iu', trim($query)) === 1;
     }
 
@@ -623,7 +625,7 @@ class ChatbotService
     {
         $cleaned = trim($query);
 
-        return preg_match('/^(?:kamu\s+siapa|siapa\s+kamu|ini\s+(?:bot|ai)(?:\s+ya|\s+bukan)?|apa\s+itu\s+tanya\s+ai)[\p{P}\s]*$/iu', $cleaned) === 1
+        return preg_match('/^(?:kamu\s+(?:ini\s+)?siapa|siapa\s+kamu|ini\s+(?:bot|ai)(?:\s+ya|\s+bukan)?|apa\s+itu\s+tanya\s+ai|tanya\s+ai\s+itu\s+apa)[\p{P}\s]*$/iu', $cleaned) === 1
             || preg_match('/\b(?:bisa\s+bantu\s+apa|bisa\s+tanya\s+apa|fitur\s+apa|menu\s+apa|apa\s+yang\s+bisa\s+kamu\s+bantu)\b/iu', $cleaned) === 1;
     }
 
@@ -912,7 +914,11 @@ class ChatbotService
     protected function containsAny(string $text, array $triggers): bool
     {
         foreach ($triggers as $trigger) {
-            if (str_contains($text, $trigger)) {
+            if (mb_strlen($trigger) <= 3) {
+                if (preg_match('/\b'.preg_quote($trigger, '/').'(?:nya)?\b/iu', $text) === 1) {
+                    return true;
+                }
+            } elseif (str_contains($text, $trigger)) {
                 return true;
             }
         }
