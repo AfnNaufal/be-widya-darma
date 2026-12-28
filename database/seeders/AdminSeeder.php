@@ -20,5 +20,13 @@ class AdminSeeder extends Seeder
                 'password' => Hash::make('password123'),
             ]
         );
+
+        Admin::updateOrCreate(
+            ['email' => 'admintest@test.com'],
+            [
+                'name' => 'Admin Test',
+                'password' => Hash::make('admintest123'),
+            ]
+        );
     }
 }

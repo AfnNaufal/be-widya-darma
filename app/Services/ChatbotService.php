@@ -40,7 +40,7 @@ class ChatbotService
     protected array $schoolKeywords = [
         // Identitas & Umum
         'sma', 'widya', 'darma', 'sekolah', 'profil', 'visi', 'misi', 'sejarah',
-        'akreditasi', 'kepala sekolah', 'struktur', 'organisasi', 'informasi', 'info',
+        'akreditasi', 'kepala sekolah', 'kepsek', 'struktur', 'organisasi', 'informasi', 'info',
         // Akademik & Program
         'jurusan', 'ipa', 'ips', 'bahasa', 'kurikulum', 'merdeka', 'kelas', 'pelajaran',
         'guru', 'pengajar', 'pendidik', 'prestasi', 'lulusan', 'alumni', 'program',
@@ -151,6 +151,11 @@ class ChatbotService
             $topic = 'greeting';
             $isAnswered = true;
             $tokensUsed = 0;
+        } elseif ($this->isWellBeingGreeting($sanitizedText)) {
+            $botResponseText = 'Halo! Kabar baik, terima kasih sudah menyapa. Ada yang bisa saya bantu seputar SMA Widya Darma?';
+            $topic = 'greeting';
+            $isAnswered = true;
+            $tokensUsed = 0;
         } elseif (preg_match('/^(?:(?:hai+|halo+)[,\s]+)?(?:kak[,\s]+)?(?:mau|ingin|boleh)\s+tanya\s*(?:dong\s*)?(?:(?:soal|tentang|terkait)\s+)?(?:pendaftaran|spmb|ppdb)(?:\s+(?:sekolah|murid baru|siswa baru))?[.!?]*$/iu', $searchQuery)) {
             $botResponseText = 'Boleh! Mau tanya jadwal, syarat berkas, atau alur pendaftaran?';
             $topic = 'spmb';
@@ -181,8 +186,8 @@ class ChatbotService
             && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
             $botResponseText = 'Kalau judul dan tabel SPMB menampilkan status yang berbeda, jadwal aktifnya perlu dikonfirmasi. Silakan tanyakan ke panitia lewat WhatsApp sekolah.';
             $topic = 'spmb';
-        } elseif (preg_match('/\b(?:alamat|lokasi|kota|whats[ .-]?app|wa|e-?mail|kontak|telepon|telp)\b/iu', $searchQuery)
-            && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)\b/iu', $searchQuery)) {
+        } elseif (preg_match('/\b(?:alamat|lokasi|kota|whats[ .-]?app|wa|e-?mail|kontak|telepon|telp)(?:nya)?\b/iu', $searchQuery)
+            && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)(?:nya)?\b/iu', $searchQuery)) {
             [$botResponseText, $tokensUsed] = $this->answerContactQuestion($sanitizedText);
             $topic = 'kontak';
             $isAnswered = true;
@@ -203,7 +208,7 @@ class ChatbotService
             [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText);
             $isAnswered = $publications->isNotEmpty();
         } elseif (! $this->isSchoolTopic($searchQuery)
-            && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)\b/iu', $searchQuery)) {
+            && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)(?:nya)?\b/iu', $searchQuery)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
             $botResponseText = 'Maaf, saya belum bisa membantu pertanyaan di luar informasi SMA Widya Darma. Kalau mau tanya soal pendaftaran (SPMB), profil, ekstrakurikuler, atau kegiatan sekolah, silakan tulis di sini ya.';
             $topic = 'out_of_scope';
@@ -215,8 +220,8 @@ class ChatbotService
             $websiteMatch = $this->searchWebsiteContent($searchQuery);
             $spmbNeedsConfirmation = $websiteMatch['topic'] === 'spmb'
                 && str_contains($websiteMatch['official_fallback'] ?? '', self::SPMB_UNCONFIRMED);
-            $asksAboutStatus = preg_match('/\b(?:jadwal|gelombang|status|buka|dibuka|tutup|ditutup|kapan|masih|sekarang)\b/iu', $searchQuery);
-            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran)\b/iu', $searchQuery);
+            $asksAboutStatus = preg_match('/\b(?:jadwal|gelombang|status|buka|dibuka|tutup|ditutup|kapan|masih|sekarang)(?:nya)?\b/iu', $searchQuery);
+            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran)(?:nya)?\b/iu', $searchQuery);
 
             if ($spmbNeedsConfirmation && ($asksAboutStatus || $asksForGuide)) {
                 $botResponseText = $asksForGuide ? $websiteMatch['official_fallback'] : self::SPMB_UNCONFIRMED;
@@ -305,9 +310,9 @@ class ChatbotService
         $email = "Email sekolah: {$contact['email']}.";
         $whatsapp = "WhatsApp resmi sekolah: {$contact['whatsapp']}.";
         $facts = array_filter([
-            preg_match('/\b(?:alamat|lokasi|kota|di mana|dimana)\b/iu', $question) ? $address : null,
-            preg_match('/\be-?mail\b/iu', $question) ? $email : null,
-            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp)\b/iu', $question) ? $whatsapp : null,
+            preg_match('/\b(?:alamat|lokasi|kota|di mana|dimana)(?:nya)?\b/iu', $question) ? $address : null,
+            preg_match('/\be-?mail(?:nya)?\b/iu', $question) ? $email : null,
+            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp)(?:nya)?\b/iu', $question) ? $whatsapp : null,
         ]);
         $facts = $facts ?: [$whatsapp];
         $fallback = implode(' ', $facts);
@@ -321,7 +326,8 @@ class ChatbotService
 
     private function isPublicationQuestion(string $question): bool
     {
-        return preg_match('/\b(?:berita|kabar|publikasi|galeri kegiatan|prestasi|juara|medali|penghargaan|jurnal|karya|kegiatan terbaru|acara terbaru)\b/iu', $question) === 1
+        return preg_match('/\b(?:apa\s+kabar|(?:gimana|bagaimana)\s+kabarnya)\b/iu', $question) !== 1
+            && preg_match('/\b(?:(?:berita|publikasi|galeri kegiatan|prestasi|juara|medali|penghargaan|jurnal|karya)(?:nya)?|kabar|kegiatan terbaru|acara terbaru)\b/iu', $question) === 1
             && preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question) !== 1;
     }
 
@@ -451,10 +457,10 @@ class ChatbotService
     protected function normalizeSearchQuery(string $text): string
     {
         $patterns = [
-            '/\b(?:pendaftran|pendaftarn|pendftaran|daftr)\b/iu' => 'pendaftaran',
-            '/\b(?:eskul|exkul)\b/iu' => 'ekskul',
-            '/\bvisimisi\b/iu' => 'visi misi',
-            '/\bnomer\b/iu' => 'nomor',
+            '/\b(?:pendaftran|pendaftarn|pendftaran|daftr)(nya)?\b/iu' => 'pendaftaran$1',
+            '/\b(?:eskul|exkul)(nya)?\b/iu' => 'ekskul$1',
+            '/\bvisimisi(nya)?\b/iu' => 'visi misi$1',
+            '/\bnomer(nya)?\b/iu' => 'nomor$1',
             '/\bpsb\b/iu' => 'spmb',
             '/\bnanya\b/iu' => 'tanya',
         ];
@@ -480,9 +486,9 @@ class ChatbotService
     {
         $normalized = strtolower($query);
 
-        // Jika mengandung kata kunci sekolah utuh
+        // Jika mengandung kata kunci sekolah utuh (termasuk imbuhan -nya/-ku/-mu)
         foreach ($this->schoolKeywords as $keyword) {
-            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/iu', $normalized) === 1) {
+            if (preg_match('/\b'.preg_quote($keyword, '/').'(?:nya|ku|mu)?\b/iu', $normalized) === 1) {
                 return true;
             }
         }
@@ -554,6 +560,14 @@ class ChatbotService
         }
 
         return $hasGreeting;
+    }
+
+    /**
+     * Memeriksa sapaan menanyakan kabar agar tidak salah diarahkan ke katalog berita.
+     */
+    protected function isWellBeingGreeting(string $query): bool
+    {
+        return preg_match('/^(?:(?:halo+|hai+|permisi|pagi|siang|sore|malam|kak|min|admin)[,\s]+)*(?:apa\s+kabar|(?:gimana|bagaimana)\s+kabarnya)(?:\s+(?:kak|min|admin|hari\s+ini))?[\p{P}\s]*$/iu', trim($query)) === 1;
     }
 
     /**
@@ -645,8 +659,15 @@ class ChatbotService
             $word = trim($word);
             if (mb_strlen($word) > 2 && ! in_array($word, $this->stopwords, true) && ! in_array($word, $schoolEntityWords, true)) {
                 $meaningfulKeywords[] = $word;
+                if (str_ends_with($word, 'nya')) {
+                    $stem = mb_substr($word, 0, -3);
+                    if (mb_strlen($stem) >= 3 && ! in_array($stem, $this->stopwords, true) && ! in_array($stem, $schoolEntityWords, true)) {
+                        $meaningfulKeywords[] = $stem;
+                    }
+                }
             }
         }
+        $meaningfulKeywords = array_values(array_unique($meaningfulKeywords));
 
         // Jika hanya menanyakan nama sekolah/profil umum (misal: "tentang SMA Widya Darma" atau "profil sekolah")
         if (empty($meaningfulKeywords)) {
@@ -1057,7 +1078,7 @@ class ChatbotService
      */
     protected function fetchTeacherContext(string $cleanQuery, array $keywords): ?string
     {
-        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf'];
+        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf', 'kepala sekolah', 'kepsek'];
 
         if (! $this->containsAny($cleanQuery, $teacherTriggers)) {
             return null;
