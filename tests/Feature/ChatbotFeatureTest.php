@@ -1163,6 +1163,101 @@ class ChatbotFeatureTest extends TestCase
         $this->assertStringContainsString('gangguan sementara', $errorResponse->json('data.bot_response'));
     }
 
+    public function test_natural_location_profile_admission_typo_multitopic_and_connector_follow_ups(): void
+    {
+        $this->seedKnowledge();
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            // 3 location queries
+            $mock->shouldReceive('generateAnswer')
+                ->times(3)
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Jl. Ketintang No. 147-151, Surabaya'))
+                ->andReturn(['success' => false, 'tokens_used' => 0]);
+
+            // 2 profile queries ("apa itu sma widya darma?" and "apa ig sekolah?")
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Profil Sekolah:'))
+                ->andReturn(['success' => true, 'text' => 'Informasi profil sekolah.', 'tokens_used' => 20, 'error' => null]);
+
+            // 2 admission/TU queries
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, '07.00–14.00 WIB') || str_contains($ctx, 'SPMB'))
+                ->andReturn(['success' => true, 'text' => 'Info pendaftaran dan jam layanan TU.', 'tokens_used' => 20, 'error' => null]);
+
+            // 2 ekskul typo/English queries
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $q, string $ctx, array $history = []) => in_array($q, ['ekstrakulikuler apa aja?', 'ada extracurricular apa?'], true)
+                    && str_contains($ctx, 'Pramuka'))
+                ->andReturn(['success' => true, 'text' => 'Ada Pramuka dan Basket.', 'tokens_used' => 20, 'error' => null]);
+
+            // Multi-topic query receives both Alamat & Ekstrakurikuler
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'alamatnya dimana dan ekskul apa aja?'
+                    && str_contains($ctx, 'Jl. Ketintang No. 147-151, Surabaya')
+                    && str_contains($ctx, 'Pramuka'))
+                ->andReturn(['success' => true, 'text' => 'Alamat di Ketintang dan ekskul meliputi Pramuka.', 'tokens_used' => 30, 'error' => null]);
+
+            // Standalone ekskul turn before follow-up
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'ekskul apa aja?'
+                    && str_contains($ctx, 'Pramuka'))
+                ->andReturn(['success' => true, 'text' => 'Ada Pramuka dan Basket.', 'tokens_used' => 20, 'error' => null]);
+
+            // Connector follow-up inherits ekskul topic
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx, array $history) => $q === 'kalau yang itu kapan mulai?'
+                    && str_contains($ctx, 'Pramuka')
+                    && count($history) === 2)
+                ->andReturn(['success' => true, 'text' => 'Jadwal mulai menyesuaikan masing-masing ekskul.', 'tokens_used' => 20, 'error' => null]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        foreach (['dimana sma widya berada?', 'sekolahnya dimana', 'letak SMA Widya Darma'] as $q) {
+            $this->postJson('/api/chat/send', ['message' => $q], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'kontak')
+                ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya.');
+        }
+
+        foreach (['apa itu sma widya darma?', 'apa ig sekolah?'] as $q) {
+            $this->postJson('/api/chat/send', ['message' => $q], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.is_answered', true);
+        }
+
+        foreach (['cara masuk sma widya darma gimana?', 'jam kerja kantor TU jam berapa?'] as $q) {
+            $this->postJson('/api/chat/send', ['message' => $q], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.is_answered', true);
+        }
+
+        foreach (['ekstrakulikuler apa aja?', 'ada extracurricular apa?'] as $q) {
+            $this->postJson('/api/chat/send', ['message' => $q], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'ekskul')
+                ->assertJsonPath('data.is_answered', true);
+        }
+
+        $this->postJson('/api/chat/send', ['message' => 'alamatnya dimana dan ekskul apa aja?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.is_answered', true);
+
+        $followHeaders = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->postJson('/api/chat/send', ['message' => 'ekskul apa aja?'], $followHeaders)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'ekskul');
+        $this->postJson('/api/chat/send', ['message' => 'kalau yang itu kapan mulai?'], $followHeaders)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'ekskul')
+            ->assertJsonPath('data.is_answered', true);
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
