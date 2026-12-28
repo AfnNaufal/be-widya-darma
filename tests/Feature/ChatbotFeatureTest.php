@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Admin;
 use App\Models\ChatSession;
+use App\Models\KnowledgeBase;
 use App\Models\News;
 use App\Models\Program;
 use App\Models\Teacher;
@@ -957,6 +958,100 @@ class ChatbotFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.topic', 'kontak')
             ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya.');
+    }
+
+    public function test_updated_knowledge_base_with_ruang_kelas_stem_and_multiple_kb_entries_is_retrieved(): void
+    {
+        $admin = Admin::create(['name' => 'Admin fasilitas', 'email' => 'fasilitas@example.test', 'password' => Str::random(36)]);
+
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'akademik',
+            'title' => 'Info Kelas',
+            'content' => 'Pembelajaran kelas dilakukan secara tatap muka.',
+            'is_active' => true,
+            'updated_at' => now()->subDays(2),
+        ]);
+
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'fasilitas',
+            'title' => 'Fasilitas Sekolah',
+            'content' => 'SMA Widya Darma memiliki 20 ruang kelas yang nyaman.',
+            'is_active' => true,
+            'updated_at' => now(),
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $question, string $context) => str_contains($context, '20 ruang kelas')
+                    && str_contains($context, 'Pembelajaran kelas'))
+                ->andReturn([
+                    'success' => true,
+                    'text' => 'SMA Widya Darma memiliki 20 ruang kelas.',
+                    'tokens_used' => 30,
+                    'error' => null,
+                ]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->postJson('/api/chat/send', ['message' => 'berapa ruangan kelas di sma widya darma'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.is_answered', true)
+            ->assertJsonPath('data.bot_response', 'SMA Widya Darma memiliki 20 ruang kelas.');
+    }
+
+    public function test_short_ruangan_query_and_principal_past_fifteen_teachers_are_retrieved(): void
+    {
+        $admin = Admin::create(['name' => 'Admin audit', 'email' => 'audit@example.test', 'password' => Str::random(36)]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'fasilitas',
+            'title' => 'Fasilitas',
+            'content' => 'Tersedia 20 ruang kelas.',
+            'is_active' => true,
+        ]);
+
+        for ($i = 1; $i <= 16; $i++) {
+            Teacher::create([
+                'admin_id' => $admin->admin_id,
+                'name' => "Guru Biasa {$i}",
+                'role' => 'Guru Mapel',
+                'sort_order' => $i,
+            ]);
+        }
+        Teacher::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Drs. Pimpinan Akhir',
+            'role' => 'Kepala Sekolah',
+            'sort_order' => 20,
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $question, string $context) => str_contains($context, '20 ruang kelas'))
+                ->andReturn(['success' => true, 'text' => 'Ada 20 ruang kelas.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $question, string $context) => str_contains($context, 'Drs. Pimpinan Akhir')
+                    && str_contains($context, 'Kepala Sekolah'))
+                ->andReturn(['success' => true, 'text' => 'Kepala sekolah adalah Drs. Pimpinan Akhir.', 'tokens_used' => 20, 'error' => null]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        $this->postJson('/api/chat/send', ['message' => 'ada berapa ruangan?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.is_answered', true)
+            ->assertJsonPath('data.bot_response', 'Ada 20 ruang kelas.');
+
+        $this->postJson('/api/chat/send', ['message' => 'siapa kepala sekolahnya?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'guru')
+            ->assertJsonPath('data.is_answered', true);
     }
 
     public function test_live_gemini_call_when_api_key_is_present(): void
