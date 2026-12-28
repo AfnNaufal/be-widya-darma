@@ -14,6 +14,7 @@ use App\Services\GeminiService;
 use App\Services\ImageUploadService;
 use App\Services\SiteContentService;
 use App\Services\SpmbStatusService;
+use Database\Seeders\AdminSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -635,6 +636,51 @@ class SiteContentFeatureTest extends TestCase
             'username' => 'admin',
             'password' => 'password123',
         ])->assertOk();
+    }
+
+    public function test_two_seeded_admins_can_be_logged_in_simultaneously_without_conflict(): void
+    {
+        $this->seed(AdminSeeder::class);
+
+        $login1 = $this->postJson('/api/admin/login', [
+            'email' => 'admin@widyadarma.sch.id',
+            'password' => 'password123',
+        ])->assertOk();
+
+        $login2 = $this->postJson('/api/admin/login', [
+            'email' => 'admintest@test.com',
+            'password' => 'admintest123',
+        ])->assertOk();
+
+        $token1 = $login1->json('data.token');
+        $token2 = $login2->json('data.token');
+
+        $this->assertNotEmpty($token1);
+        $this->assertNotEmpty($token2);
+        $this->assertNotSame($token1, $token2);
+
+        $this->withHeader('Authorization', 'Bearer '.$token1)
+            ->getJson('/api/admin/me')
+            ->assertOk()
+            ->assertJsonPath('data.email', 'admin@widyadarma.sch.id');
+
+        $this->withHeader('Authorization', 'Bearer '.$token2)
+            ->getJson('/api/admin/me')
+            ->assertOk()
+            ->assertJsonPath('data.email', 'admintest@test.com');
+
+        $this->withHeader('Authorization', 'Bearer '.$token2)
+            ->postJson('/api/admin/logout')
+            ->assertOk();
+
+        $this->withHeader('Authorization', 'Bearer '.$token2)
+            ->getJson('/api/admin/me')
+            ->assertUnauthorized();
+
+        $this->withHeader('Authorization', 'Bearer '.$token1)
+            ->getJson('/api/admin/me')
+            ->assertOk()
+            ->assertJsonPath('data.email', 'admin@widyadarma.sch.id');
     }
 
     public function test_profile_updates_sync_to_site_content_and_chatbot_answers(): void

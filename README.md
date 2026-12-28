@@ -104,9 +104,9 @@ Coba buka link ini di browser buat mastiin datanya sudah keluar:
 
 ## Akun Login Admin Default
 
-Kalau mau ngetes login admin (`POST http://localhost:8000/api/admin/login`):
-- **Email / Username:** `admin@widyadarma.sch.id` atau `admin`
-- **Password:** `password123`
+Kalau mau ngetes login admin (`POST http://localhost:8000/api/admin/login` atau di `/admin/login` frontend):
+- **Admin Utama:** `admin@widyadarma.sch.id` (atau username `admin`) / password `password123`
+- **Admin Test:** `admintest@test.com` (atau username `admintest`) / password `admintest123`
 
 ---
 
