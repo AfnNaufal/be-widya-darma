@@ -3,16 +3,24 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\ChatMessage;
+use App\Models\ChatSession;
 use App\Models\KnowledgeBase;
 use App\Models\News;
+use App\Models\PageVisit;
 use App\Models\Teacher;
 use App\Services\ChatbotService;
+use App\Services\GeminiService;
+use App\Services\ImageUploadService;
+use App\Services\SiteContentService;
 use App\Services\SpmbStatusService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Mockery\MockInterface;
 use Tests\TestCase;
 
 class SiteContentFeatureTest extends TestCase
@@ -321,6 +329,7 @@ class SiteContentFeatureTest extends TestCase
         foreach ($entries as $key => $value) {
             DB::table('site_content')->insert(['key' => $key, 'value' => json_encode($value)]);
         }
+        app(SiteContentService::class)->clearCache();
         $this->assertSame('Jadwal perlu konfirmasi', $this->getJson('/api/site-content')->json('data')['spmb.period.status']);
         $this->getJson('/api/admin/dashboard/stats')->assertJsonPath('data.spmb.is_active', false);
         $this->assertStringContainsString('perlu dikonfirmasi', app(ChatbotService::class)->searchWebsiteContent('Jadwal SPMB')['official_fallback']);
@@ -570,6 +579,253 @@ class SiteContentFeatureTest extends TestCase
             ->assertJsonPath('data.galleries.1.collage_order', 4);
         $this->assertSame('Judul baru', News::findOrFail($news->getKey())->title);
         $disk->assertExists('gallery/awal.webp');
+    }
+
+    public function test_upload_rejects_oversized_base64_image_on_upload_and_crud_endpoints(): void
+    {
+        $this->authenticateAdmin();
+        Storage::fake('public');
+        $oversized = 'data:image/png;base64,'.str_repeat('A', ImageUploadService::MAX_BASE64_LENGTH);
+
+        $this->postJson('/api/admin/upload', [
+            'folder' => 'content',
+            'image' => $oversized,
+        ])->assertUnprocessable()->assertJsonPath('message', 'Ukuran gambar maksimal 5 MB.');
+
+        $this->postJson('/api/admin/teachers', [
+            'name' => 'Guru Uji',
+            'image' => $oversized,
+        ])->assertUnprocessable()->assertJsonValidationErrors('image');
+    }
+
+    public function test_page_visit_deduplicates_recent_visits_and_applies_rate_limit(): void
+    {
+        $this->freezeTime();
+        $payload = ['page_path' => '/profil', 'visitor_id' => 'visitor-dedup'];
+
+        $this->postJson('/api/visits', $payload)->assertCreated();
+        $this->postJson('/api/visits', $payload)->assertOk();
+        $this->assertDatabaseCount('page_visits', 1);
+
+        $this->travel(6)->minutes();
+        $this->postJson('/api/visits', $payload)->assertCreated();
+        $this->assertDatabaseCount('page_visits', 2);
+
+        for ($i = 0; $i < 59; $i++) {
+            $this->postJson('/api/visits', $payload)->assertOk();
+        }
+
+        $this->postJson('/api/visits', $payload)->assertTooManyRequests();
+    }
+
+    public function test_admin_login_escapes_sql_like_wildcards_in_username(): void
+    {
+        Admin::create([
+            'name' => 'Admin Valid',
+            'email' => 'admin@widyadarma.sch.id',
+            'password' => Hash::make('password123'),
+        ]);
+
+        $this->postJson('/api/admin/login', [
+            'username' => '%',
+            'password' => 'password123',
+        ])->assertUnauthorized();
+
+        $this->postJson('/api/admin/login', [
+            'username' => 'admin',
+            'password' => 'password123',
+        ])->assertOk();
+    }
+
+    public function test_profile_updates_sync_to_site_content_and_chatbot_answers(): void
+    {
+        $this->authenticateAdmin();
+
+        $this->putJson('/api/admin/profile', [
+            'school_name' => 'SMA Widya Darma Surabaya',
+            'address' => 'Jl. Baru Pendidikan No. 99, Surabaya',
+            'phone' => '08111222333',
+            'email' => 'halo@widyadarma.sch.id',
+            'vision' => 'Visi terbaru dari profil',
+            'mission' => "1. Misi pertama terbaru.\n2. Misi kedua terbaru.",
+        ])->assertCreated();
+
+        $contact = app(SiteContentService::class)->schoolContact();
+        $this->assertSame('Jl. Baru Pendidikan No. 99, Surabaya', $contact['address']);
+        $this->assertSame('08111222333', $contact['whatsapp']);
+        $this->assertSame('halo@widyadarma.sch.id', $contact['email']);
+
+        $profileData = $this->getJson('/api/site-content?include_profile=1')->assertOk()->json('data');
+        $this->assertSame('Visi terbaru dari profil', $profileData['profile.vision.quote']);
+        $this->assertSame('Misi pertama terbaru.', $profileData['profile.mission.points'][0]['description']);
+        $this->assertSame('Misi kedua terbaru.', $profileData['profile.mission.points'][1]['description']);
+
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldReceive('generateAnswer')
+            ->once()->andReturn(['success' => false, 'tokens_used' => 0]));
+        $token = $this->postJson('/api/chat/session')->assertCreated()->json('data.token');
+        $headers = ['Authorization' => 'Bearer '.$token];
+
+        $this->postJson('/api/chat/send', ['message' => 'Apa alamat, email dan WA sekolah?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Baru Pendidikan No. 99, Surabaya. Email sekolah: halo@widyadarma.sch.id. WhatsApp resmi sekolah: 08111222333.');
+
+        $missionReply = $this->postJson('/api/chat/send', ['message' => 'Apa misi sekolah?'], $headers)
+            ->assertOk()->json('data.bot_response');
+        $this->assertStringContainsString('Misi pertama terbaru.', $missionReply);
+        $this->assertStringContainsString('Misi kedua terbaru.', $missionReply);
+    }
+
+    public function test_site_content_is_cached_and_invalidated_on_admin_update(): void
+    {
+        $this->authenticateAdmin();
+        $this->putJson('/api/admin/site-content', [
+            'entries' => [SiteContentService::SPMB_YEAR => '2027/2028'],
+        ])->assertOk();
+
+        // Warm cache
+        $this->getJson('/api/site-content')->assertOk()
+            ->assertJsonPath('data', [SiteContentService::SPMB_YEAR => '2027/2028']);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->getJson('/api/site-content')->assertOk()
+            ->assertJsonPath('data', [SiteContentService::SPMB_YEAR => '2027/2028']);
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        $siteContentReads = array_filter($queries, fn (string $sql) => str_contains($sql, 'site_content'));
+        $this->assertCount(0, $siteContentReads);
+
+        // Update invalidates cache immediately
+        $this->putJson('/api/admin/site-content', [
+            'entries' => [SiteContentService::SPMB_YEAR => '2028/2029'],
+        ])->assertOk();
+
+        $this->getJson('/api/site-content')->assertOk()
+            ->assertJsonPath('data', [SiteContentService::SPMB_YEAR => '2028/2029']);
+    }
+
+    public function test_dashboard_stats_aggregates_monthly_traffic_news_and_knowledge_base_counts(): void
+    {
+        $admin = $this->authenticateAdmin();
+        $admin->news()->create([
+            'title' => 'Terbit', 'slug' => 'terbit-1', 'content' => 'Isi',
+            'status' => 'Terbit', 'published_at' => now()->subDay(),
+        ]);
+        $admin->news()->create([
+            'title' => 'Draf', 'slug' => 'draf-1', 'content' => 'Isi',
+            'status' => 'Draf', 'published_at' => null,
+        ]);
+        $admin->news()->create([
+            'title' => 'Terjadwal', 'slug' => 'jadwal-1', 'content' => 'Isi',
+            'status' => 'Terbit', 'published_at' => now()->addDay(),
+        ]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id, 'category' => 'spmb', 'title' => 'Aktif',
+            'content' => 'Info', 'is_active' => true,
+        ]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id, 'category' => 'spmb', 'title' => 'Nonaktif',
+            'content' => 'Info', 'is_active' => false,
+        ]);
+
+        $lastMonth = now()->subMonthNoOverflow()->startOfMonth()->addDays(2);
+        PageVisit::create(['page_path' => '/', 'visitor_hash' => hash('sha256', 'u1'), 'visited_at' => now()]);
+        PageVisit::create(['page_path' => '/profil', 'visitor_hash' => hash('sha256', 'u1'), 'visited_at' => now()]);
+        PageVisit::create(['page_path' => '/', 'visitor_hash' => hash('sha256', 'u2'), 'visited_at' => $lastMonth]);
+
+        $response = $this->getJson('/api/admin/dashboard/stats')->assertOk();
+        $response->assertJsonPath('data.news.total', 3)
+            ->assertJsonPath('data.news.published', 1)
+            ->assertJsonPath('data.news.draft', 2)
+            ->assertJsonPath('data.knowledge_base.total', 2)
+            ->assertJsonPath('data.knowledge_base.active', 1);
+
+        $monthly = collect($response->json('data.website_traffic.monthly'))->keyBy('month');
+        $this->assertSame(2, $monthly->get(now()->format('Y-m'))['views']);
+        $this->assertSame(1, $monthly->get(now()->format('Y-m'))['unique_visitors']);
+        $this->assertSame(1, $monthly->get($lastMonth->format('Y-m'))['views']);
+        $this->assertSame(1, $monthly->get($lastMonth->format('Y-m'))['unique_visitors']);
+    }
+
+    public function test_dashboard_chatbot_stats_avoids_n_plus_one_for_unanswered_questions(): void
+    {
+        $this->authenticateAdmin();
+        $session = ChatSession::create(['visitor_token' => 'stats-n1', 'started_at' => now()]);
+
+        // Direct reply_to_message_id pairs
+        for ($i = 1; $i <= 5; $i++) {
+            $user = ChatMessage::create([
+                'session_id' => $session->session_id,
+                'sender' => 'user',
+                'message' => "Pertanyaan langsung {$i}",
+                'created_at' => now()->subMinutes(20 - $i),
+            ]);
+            ChatMessage::create([
+                'session_id' => $session->session_id,
+                'reply_to_message_id' => $user->message_id,
+                'sender' => 'bot',
+                'message' => "Belum tahu {$i}",
+                'topic' => 'unknown',
+                'is_answered' => false,
+                'tokens_used' => 10,
+                'created_at' => now()->subMinutes(20 - $i),
+            ]);
+        }
+
+        // Legacy pair without reply_to_message_id
+        ChatMessage::create([
+            'session_id' => $session->session_id,
+            'sender' => 'user',
+            'message' => 'Pertanyaan legacy',
+            'created_at' => now()->subMinute(),
+        ]);
+        ChatMessage::create([
+            'session_id' => $session->session_id,
+            'sender' => 'bot',
+            'message' => 'Luar topik legacy',
+            'topic' => 'out_of_scope',
+            'is_answered' => false,
+            'tokens_used' => 0,
+            'created_at' => now()->subMinute(),
+        ]);
+
+        // Answered pair
+        $answeredUser = ChatMessage::create([
+            'session_id' => $session->session_id,
+            'sender' => 'user',
+            'message' => 'Halo',
+            'created_at' => now(),
+        ]);
+        ChatMessage::create([
+            'session_id' => $session->session_id,
+            'reply_to_message_id' => $answeredUser->message_id,
+            'sender' => 'bot',
+            'message' => 'Halo juga!',
+            'topic' => 'greeting',
+            'is_answered' => true,
+            'tokens_used' => 25,
+            'created_at' => now(),
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $response = $this->getJson('/api/admin/dashboard/chatbot-stats')->assertOk();
+        $chatMessageQueries = array_filter(
+            array_column(DB::getQueryLog(), 'query'),
+            fn (string $sql) => str_contains($sql, 'chat_messages')
+        );
+        DB::disableQueryLog();
+
+        $this->assertLessThanOrEqual(3, count($chatMessageQueries));
+        $response->assertJsonPath('data.summary.total_sessions', 1)
+            ->assertJsonPath('data.summary.total_user_questions', 7)
+            ->assertJsonPath('data.summary.total_bot_responses', 7)
+            ->assertJsonPath('data.summary.answered_count', 1)
+            ->assertJsonPath('data.summary.unanswered_count', 6)
+            ->assertJsonPath('data.summary.total_tokens_used', 75)
+            ->assertJsonPath('data.recent_unanswered_questions.0.question', 'Pertanyaan legacy')
+            ->assertJsonPath('data.recent_unanswered_questions.1.question', 'Pertanyaan langsung 5');
     }
 
     private function authenticateAdmin(): Admin

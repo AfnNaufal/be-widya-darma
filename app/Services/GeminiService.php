@@ -14,16 +14,21 @@ class GeminiService
 
     protected int $maxTokens;
 
+    protected ?string $caBundle;
+
     protected string $baseUrl = 'https://generativelanguage.googleapis.com/v1beta';
 
     public function __construct(
         ?string $apiKey = null,
         ?string $model = null,
-        ?int $maxTokens = null
+        ?int $maxTokens = null,
+        ?string $caBundle = null
     ) {
-        $this->apiKey = $apiKey ?? (string) config('services.gemini.api_key', env('GEMINI_API_KEY', ''));
-        $this->model = $model ?? (string) config('services.gemini.model', 'gemini-3.5-flash-lite');
-        $this->maxTokens = $maxTokens ?? (int) config('services.gemini.max_tokens', 800);
+        $this->apiKey = $apiKey ?? (string) config('services.gemini.api_key', '');
+        $this->model = $model ?? (string) config('services.gemini.model', 'gemini-2.5-flash-lite');
+        $this->maxTokens = $maxTokens ?? (int) config('services.gemini.max_tokens', 1500);
+        $configuredCa = $caBundle ?? config('services.gemini.ca_bundle');
+        $this->caBundle = is_string($configuredCa) && trim($configuredCa) !== '' ? trim($configuredCa) : null;
     }
 
     /**
@@ -130,8 +135,8 @@ TEXT;
                     'x-goog-api-key' => $this->apiKey,
                 ]);
 
-            if (file_exists('D:\laragon\etc\ssl\cacert.pem')) {
-                $request = $request->withOptions(['verify' => 'D:\laragon\etc\ssl\cacert.pem']);
+            if ($this->caBundle !== null && is_file($this->caBundle)) {
+                $request = $request->withOptions(['verify' => $this->caBundle]);
             }
 
             $response = $request->post($url, $payload);
@@ -139,9 +144,35 @@ TEXT;
             if ($response->successful()) {
                 $responseData = $response->json();
                 $candidates = $responseData['candidates'] ?? [];
+                $parts = $candidates[0]['content']['parts'] ?? [];
+                $textChunks = [];
 
-                if (! empty($candidates) && isset($candidates[0]['content']['parts'][0]['text'])) {
-                    $responseText = trim($candidates[0]['content']['parts'][0]['text']);
+                if (is_array($parts)) {
+                    foreach ($parts as $part) {
+                        if (is_array($part) && empty($part['thought']) && isset($part['text']) && is_string($part['text'])) {
+                            $textChunks[] = $part['text'];
+                        }
+                    }
+                }
+
+                $responseText = trim(implode('', $textChunks));
+                $finishReason = $candidates[0]['finishReason'] ?? null;
+
+                if ($responseText !== '') {
+                    if (in_array($finishReason, ['MAX_TOKENS', 'SAFETY', 'RECITATION'], true)) {
+                        Log::warning('GeminiService: Respon terpotong oleh batas model', [
+                            'finish_reason' => $finishReason,
+                            'model' => $this->model,
+                        ]);
+
+                        if (! $selectPublications
+                            && in_array($finishReason, ['MAX_TOKENS', 'SAFETY'], true)
+                            && preg_match('/[.!?…"”)\]]$/u', $responseText) !== 1
+                            && preg_match('/^(.+[.!?])(?:\s+[^.!?]*)?$/su', $responseText, $matches) === 1) {
+                            $responseText = trim($matches[1]);
+                        }
+                    }
+
                     $tokensUsed = $responseData['usageMetadata']['totalTokenCount']
                         ?? (int) ceil(str_word_count($question.' '.$responseText) * 1.3);
 

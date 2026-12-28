@@ -2,10 +2,23 @@
 
 namespace App\Services;
 
+use App\Models\SchoolProfile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class SiteContentService
 {
+    public const CACHE_KEY = 'site_content.all';
+
+    private const DEFAULT_VISION = 'Unggul dalam kepribadian optimal dalam intelektual';
+
+    /** @var array{address: string, email: string, whatsapp: string} */
+    private const DEFAULT_CONTACT = [
+        'address' => 'Jl. Ketintang No. 147-151, Surabaya',
+        'email' => 'smawdsby@gmail.com',
+        'whatsapp' => '085921095353',
+    ];
+
     public const SPMB_YEAR = 'spmb.period.year';
 
     public const SPMB_STATUS = 'spmb.period.status';
@@ -27,7 +40,41 @@ class SiteContentService
 
     public function vision(): string
     {
-        return $this->get([self::VISION])[self::VISION] ?? 'Unggul dalam kepribadian optimal dalam intelektual';
+        $siteVision = $this->get([self::VISION])[self::VISION] ?? null;
+        if (is_string($siteVision) && trim($siteVision) !== '') {
+            return trim($siteVision);
+        }
+
+        $profileVision = SchoolProfile::query()->value('vision');
+        if (is_string($profileVision) && trim($profileVision) !== '') {
+            return trim($profileVision);
+        }
+
+        return self::DEFAULT_VISION;
+    }
+
+    /** @return list<array{title: string, description: string}> */
+    public function missionPoints(): array
+    {
+        $profileMission = SchoolProfile::query()->value('mission');
+        if (! is_string($profileMission) || trim($profileMission) === '') {
+            return self::MISSION;
+        }
+
+        $lines = preg_split('/\R+/u', trim($profileMission)) ?: [];
+        $points = [];
+
+        foreach ($lines as $line) {
+            $cleaned = trim((string) preg_replace('/^(?:\d+[\.\)]\s*|[-•*]\s*)/u', '', trim($line)));
+            if ($cleaned !== '') {
+                $points[] = [
+                    'title' => 'Misi '.(count($points) + 1),
+                    'description' => $cleaned,
+                ];
+            }
+        }
+
+        return $points !== [] ? $points : self::MISSION;
     }
 
     public const EDITABLE_KEYS = [
@@ -62,11 +109,18 @@ class SiteContentService
     /** @return array{address: string, email: string, whatsapp: string} */
     public function schoolContact(): array
     {
+        $profile = SchoolProfile::query()->first(['address', 'email', 'phone']);
+
         return [
-            'address' => 'Jl. Ketintang No. 147-151, Surabaya',
-            'email' => 'smawdsby@gmail.com',
-            'whatsapp' => '085921095353',
+            'address' => filled($profile?->address) ? trim((string) $profile->address) : self::DEFAULT_CONTACT['address'],
+            'email' => filled($profile?->email) ? trim((string) $profile->email) : self::DEFAULT_CONTACT['email'],
+            'whatsapp' => filled($profile?->phone) ? trim((string) $profile->phone) : self::DEFAULT_CONTACT['whatsapp'],
         ];
+    }
+
+    public function clearCache(): void
+    {
+        Cache::forget(self::CACHE_KEY);
     }
 
     /**
@@ -75,18 +129,26 @@ class SiteContentService
      */
     public function get(?array $keys = null): array
     {
-        $allowed = $keys === null ? self::EDITABLE_KEYS : array_intersect(self::EDITABLE_KEYS, $keys);
+        $all = Cache::remember(self::CACHE_KEY, now()->addMinutes(10), function (): array {
+            return DB::table('site_content')
+                ->whereIn('key', self::EDITABLE_KEYS)
+                ->pluck('value', 'key')
+                ->filter(fn (string $value, string $key): bool => in_array($key, self::EDITABLE_KEYS, true))
+                ->map(function (string $value, string $key): mixed {
+                    $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
 
-        return DB::table('site_content')
-            ->whereIn('key', $allowed)
-            ->pluck('value', 'key')
-            ->filter(fn (string $value, string $key): bool => in_array($key, $allowed, true))
-            ->map(function (string $value, string $key): mixed {
-                $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
+                    return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
+                })
+                ->all();
+        });
 
-                return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
-            })
-            ->all();
+        if ($keys === null) {
+            return $all;
+        }
+
+        $allowed = array_flip(array_intersect(self::EDITABLE_KEYS, $keys));
+
+        return array_intersect_key($all, $allowed);
     }
 
     public static function validRequirement(mixed $item): bool

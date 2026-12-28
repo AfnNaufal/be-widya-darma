@@ -12,6 +12,10 @@ use Symfony\Component\Process\Process;
 
 class ImageUploadService
 {
+    public const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+    public const MAX_BASE64_LENGTH = 7_000_000;
+
     /**
      * Mengunggah gambar (dari UploadedFile atau Base64 Data URL) dan mengompresnya menjadi format .webp valid.
      * Jika input sudah berupa path/URL biasa (misal: "/images/32.webp"), dikembalikan apa adanya.
@@ -27,6 +31,9 @@ class ImageUploadService
         }
 
         if ($input instanceof UploadedFile) {
+            if ($input->getSize() !== false && $input->getSize() > self::MAX_IMAGE_BYTES) {
+                throw new InvalidArgumentException('Ukuran gambar maksimal 5 MB.');
+            }
             $rawBytes = (string) file_get_contents($input->getRealPath());
         } elseif ($this->isBase64Image($input)) {
             $rawBytes = $this->decodeBase64Image($input);
@@ -122,7 +129,13 @@ class ImageUploadService
      */
     protected function decodeBase64Image(string $dataUrl): string
     {
-        $parts = explode(',', trim($dataUrl), 2);
+        $trimmed = trim($dataUrl);
+
+        if (strlen($trimmed) > self::MAX_BASE64_LENGTH) {
+            throw new InvalidArgumentException('Ukuran gambar maksimal 5 MB.');
+        }
+
+        $parts = explode(',', $trimmed, 2);
 
         if (count($parts) !== 2) {
             throw new InvalidArgumentException('Format gambar Base64 tidak valid.');
@@ -132,6 +145,10 @@ class ImageUploadService
 
         if ($decoded === false || $decoded === '') {
             throw new InvalidArgumentException('Gagal mendekode data gambar Base64.');
+        }
+
+        if (strlen($decoded) > self::MAX_IMAGE_BYTES) {
+            throw new InvalidArgumentException('Ukuran gambar maksimal 5 MB.');
         }
 
         return $decoded;

@@ -37,8 +37,9 @@ return [
 
     'gemini' => [
         'api_key' => env('GEMINI_API_KEY'),
-        'model' => env('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
-        'max_tokens' => (int) env('GEMINI_MAX_TOKENS', 800),
+        'model' => env('GEMINI_MODEL', 'gemini-2.5-flash-lite'),
+        'max_tokens' => (int) env('GEMINI_MAX_TOKENS', 1500),
+        'ca_bundle' => env('GEMINI_CA_BUNDLE'),
     ],
 
 ];

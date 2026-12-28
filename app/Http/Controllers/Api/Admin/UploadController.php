@@ -35,6 +35,13 @@ class UploadController extends Controller
             ]);
         }
 
+        if (is_string($input) && strlen(trim($input)) > ImageUploadService::MAX_BASE64_LENGTH) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Ukuran gambar maksimal 5 MB.',
+            ], 422);
+        }
+
         if (empty($input)) {
             return response()->json([
                 'success' => false,

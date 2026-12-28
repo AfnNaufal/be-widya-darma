@@ -32,6 +32,19 @@ class PageVisitController extends Controller
             ?? (($request->ip() ?? 'unknown').'|'.($request->userAgent() ?? 'none'));
         $visitorHash = hash('sha256', $rawIdentifier);
 
+        $recentVisit = PageVisit::where('visitor_hash', $visitorHash)
+            ->where('page_path', $normalizedPath)
+            ->where('visited_at', '>=', now()->subMinutes(5))
+            ->latest('visited_at')
+            ->first();
+
+        if ($recentVisit) {
+            return response()->json([
+                'success' => true,
+                'data' => $recentVisit,
+            ], 200);
+        }
+
         $visit = PageVisit::create([
             'news_id' => $newsId,
             'page_path' => $normalizedPath,
