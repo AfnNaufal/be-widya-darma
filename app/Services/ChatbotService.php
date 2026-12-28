@@ -49,16 +49,18 @@ class ChatbotService
         'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'kuota', 'seleksi',
         'tes masuk', 'tes seleksi', 'tes peminatan', 'ujian masuk', 'ujian',
         'beasiswa', 'potongan', 'murid baru', 'siswa baru',
-        'staf', 'wali kelas', 'tenaga pendidik',
+        'staf', 'wali kelas', 'tenaga pendidik', 'teacher', 'principal', 'registration', 'admission',
         // Fasilitas & Ekskul
-        'ekskul', 'ekstrakurikuler', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
+        'ekskul', 'ekstrakurikuler', 'extracurricular', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
         'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
         'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'kegiatan',
         // Berita & Pengumuman
         'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
-        'kontak', 'hubungi', 'alamat', 'lokasi', 'telepon', 'telp', 'wa', 'whatsapp',
-        'email', 'instagram', 'sosmed', 'media sosial', 'peta', 'maps', 'jam kerja', 'jam buka',
+        'kontak', 'contact', 'contact person', 'cp', 'narahubung', 'humas', 'hubungi',
+        'alamat', 'address', 'lokasi', 'location', 'telepon', 'telp', 'hp', 'phone',
+        'call center', 'customer service', 'wa', 'whatsapp', 'email', 'instagram', 'ig',
+        'sosmed', 'media sosial', 'peta', 'maps', 'gmaps', 'google maps', 'jam kerja', 'jam buka',
     ];
 
     /**
@@ -186,7 +188,7 @@ class ChatbotService
             && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
             $botResponseText = 'Kalau judul dan tabel SPMB menampilkan status yang berbeda, jadwal aktifnya perlu dikonfirmasi. Silakan tanyakan ke panitia lewat WhatsApp sekolah.';
             $topic = 'spmb';
-        } elseif (preg_match('/\b(?:alamat|lokasi|kota|whats[ .-]?app|wa|e-?mail|kontak|telepon|telp)(?:nya)?\b/iu', $searchQuery)
+        } elseif (preg_match('/\b(?:alamat|address|lokasi|location|kota|g?maps|google\s+maps|whats[ .-]?app|wa|e-?mail|kontak|contact(?:\s+person)?|cp|narahubung|humas|telepon|telp|hp|phone|call\s+center|customer\s+service)(?:nya)?\b/iu', $searchQuery)
             && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)(?:nya)?\b/iu', $searchQuery)) {
             [$botResponseText, $tokensUsed] = $this->answerContactQuestion($sanitizedText);
             $topic = 'kontak';
@@ -310,9 +312,9 @@ class ChatbotService
         $email = "Email sekolah: {$contact['email']}.";
         $whatsapp = "WhatsApp resmi sekolah: {$contact['whatsapp']}.";
         $facts = array_filter([
-            preg_match('/\b(?:alamat|lokasi|kota|di mana|dimana)(?:nya)?\b/iu', $question) ? $address : null,
+            preg_match('/\b(?:alamat|address|lokasi|location|kota|di mana|dimana|g?maps|google\s+maps)(?:nya)?\b/iu', $question) ? $address : null,
             preg_match('/\be-?mail(?:nya)?\b/iu', $question) ? $email : null,
-            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp)(?:nya)?\b/iu', $question) ? $whatsapp : null,
+            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp|hp|phone|contact(?:\s+person)?|cp|narahubung|humas|call\s+center|customer\s+service)(?:nya)?\b/iu', $question) ? $whatsapp : null,
         ]);
         $facts = $facts ?: [$whatsapp];
         $fallback = implode(' ', $facts);
@@ -1078,7 +1080,7 @@ class ChatbotService
      */
     protected function fetchTeacherContext(string $cleanQuery, array $keywords): ?string
     {
-        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf', 'kepala sekolah', 'kepsek'];
+        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf', 'kepala sekolah', 'kepsek', 'teacher', 'principal'];
 
         if (! $this->containsAny($cleanQuery, $teacherTriggers)) {
             return null;
