@@ -933,6 +933,32 @@ class ChatbotFeatureTest extends TestCase
         $this->assertSame(['visi_misi'], $topics);
     }
 
+    public function test_contact_synonyms_route_to_official_contact_facts(): void
+    {
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldReceive('generateAnswer')
+            ->times(5)
+            ->andReturn(['success' => false, 'tokens_used' => 0]));
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        foreach ([
+            'mana contact personnya',
+            'cp sekolah apa?',
+            'narahubungnya siapa?',
+            'no hp sekolah',
+        ] as $message) {
+            $this->postJson('/api/chat/send', ['message' => $message], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'kontak')
+                ->assertJsonPath('data.bot_response', 'WhatsApp resmi sekolah: 085921095353.');
+        }
+
+        $this->postJson('/api/chat/send', ['message' => 'minta gmaps sekolah'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'kontak')
+            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya.');
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
