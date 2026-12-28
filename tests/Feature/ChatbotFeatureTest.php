@@ -791,6 +791,113 @@ class ChatbotFeatureTest extends TestCase
         $this->assertStringNotContainsString('Pemikiran internal', $result['text']);
     }
 
+    public function test_school_keywords_match_indonesian_possessive_suffixes_and_principal_queries(): void
+    {
+        $admin = Admin::create(['name' => 'Admin kepsek', 'email' => 'kepsek-chat@example.test', 'password' => Str::random(36)]);
+        Teacher::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Drs. Ahmad Kepala',
+            'role' => 'Kepala Sekolah',
+            'sort_order' => 1,
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $question, string $context) => str_contains($context, 'Drs. Ahmad Kepala')
+                    && str_contains($context, 'Kepala Sekolah'))
+                ->andReturn([
+                    'success' => true,
+                    'text' => 'Kepala sekolah saat ini adalah Drs. Ahmad Kepala.',
+                    'tokens_used' => 25,
+                    'error' => null,
+                ]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        $this->postJson('/api/chat/send', ['message' => 'siapa kepala sekolahnya'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'guru')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'siapa gurunya?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'guru')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'ekskulnya apa aja?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'unknown');
+
+        $this->postJson('/api/chat/send', ['message' => 'tips warna kopi dalgona'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'out_of_scope');
+    }
+
+    public function test_possessive_suffix_queries_match_contact_ekskul_and_publications(): void
+    {
+        $this->seedKnowledge();
+        $admin = Admin::query()->firstOrFail();
+        $news = News::create([
+            'admin_id' => $admin->admin_id,
+            'title' => 'Juara Lomba Sains',
+            'slug' => 'juara-lomba-sains',
+            'category' => 'Prestasi',
+            'content' => 'Meraih juara pertama.',
+            'status' => 'Terbit',
+            'published_at' => now()->subDay(),
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) use ($news) {
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->with('alamatnya dimana?', "Kontak resmi untuk menjawab pertanyaan ini:\nAlamat sekolah: Jl. Ketintang No. 147-151, Surabaya.")
+                ->andReturn(['success' => false, 'tokens_used' => 0]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->with('emailnya apa?', "Kontak resmi untuk menjawab pertanyaan ini:\nEmail sekolah: smawdsby@gmail.com.")
+                ->andReturn(['success' => false, 'tokens_used' => 0]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $question, string $context) => str_contains($context, 'Pramuka'))
+                ->andReturn(['success' => true, 'text' => 'Ada Pramuka dan Basket.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn ($question, $context, $history, $selectPublications) => $selectPublications)
+                ->andReturn([
+                    'success' => true,
+                    'text' => json_encode(['answer' => 'Prestasi terbaru adalah Juara Lomba Sains.', 'publication_ids' => [$news->news_id]]),
+                    'tokens_used' => 25,
+                ]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        $this->postJson('/api/chat/send', ['message' => 'alamatnya dimana?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'kontak')
+            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Ketintang No. 147-151, Surabaya.');
+
+        $this->postJson('/api/chat/send', ['message' => 'emailnya apa?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'kontak')
+            ->assertJsonPath('data.bot_response', 'Email sekolah: smawdsby@gmail.com.');
+
+        $this->postJson('/api/chat/send', ['message' => 'eskulnya apa aja?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'ekskul')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'prestasinya apa aja?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'berita')
+            ->assertJsonPath('data.publications.0.slug', 'juara-lomba-sains');
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
