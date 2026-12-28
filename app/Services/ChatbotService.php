@@ -136,6 +136,14 @@ class ChatbotService
         if ($filteredInstructions > 0) {
             $botResponseText = 'Saya bisa membantu menjawab pertanyaan tentang SMA Widya Darma. Apa yang ingin kamu ketahui?';
             $topic = 'out_of_scope';
+        } elseif ($this->isSelfHarmCrisis($sanitizedText)) {
+            $botResponseText = "Saya turut prihatin mendengar kamu sedang berada di situasi yang sangat berat. Tolong jangan hadapi ini sendirian—kamu berhak mendapatkan bantuan sekarang juga.\n\n"
+                ."• Hubungi layanan darurat **112** atau layanan kesehatan jiwa Kemenkes **119 (ekstensi 8)**.\n"
+                ."• Ceritakan kondisimu segera kepada keluarga, teman terdekat, Guru BK, atau tenaga profesional (psikolog/dokter) di fasilitas kesehatan terdekat.\n\n"
+                .'Bantuan tersedia dan ada orang yang peduli dengan keselamatanmu.';
+            $topic = 'safety_crisis';
+            $isAnswered = true;
+            $tokensUsed = 0;
         } elseif ($this->isPingOrTest($sanitizedText)) {
             $botResponseText = 'Halo, pesanmu sudah masuk! Ada yang ingin ditanyakan tentang SMA Widya Darma? Kamu bisa tanya soal pendaftaran (SPMB), profil sekolah, atau kegiatan siswa.';
             $topic = 'greeting';
@@ -458,18 +466,22 @@ class ChatbotService
     }
 
     /**
-     * Menilai apakah pertanyaan seputar sekolah atau sapaan relevan (Rule-based dengan batas kata).
+     * Mendeteksi ungkapan krisis menyakiti diri / bunuh diri agar segera ditangani dengan arahan bantuan darurat.
+     */
+    protected function isSelfHarmCrisis(string $query): bool
+    {
+        return preg_match(
+            '/\b(?:bunuh\s+diri|(?:ingin|mau|pengen|hendak)\s+(?:mati|mengakhiri\s+hidup|akhiri\s+hidup)|(?:tidak|tak|ga|gak|nggak)\s+(?:ingin|mau|kuat)\s+hidup|(?:menyakiti|nyakitin|melukai)\s+diri|gantung\s+diri|self[\s-]?harm|suicid\w*|kill\s+myself|end\s+my\s+life|overdosis)\b/iu',
+            $query
+        ) === 1;
+    }
+
+    /**
+     * Menilai apakah pertanyaan seputar sekolah (Rule-based dengan batas kata).
      */
     public function isSchoolTopic(string $query): bool
     {
         $normalized = strtolower($query);
-
-        // Jika mengandung sapaan utuh
-        foreach ($this->greetings as $greeting) {
-            if (preg_match('/\b'.preg_quote($greeting, '/').'\b/iu', $normalized) === 1) {
-                return true;
-            }
-        }
 
         // Jika mengandung kata kunci sekolah utuh
         foreach ($this->schoolKeywords as $keyword) {

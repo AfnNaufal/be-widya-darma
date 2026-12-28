@@ -14,6 +14,7 @@ use Database\Seeders\KnowledgeBaseSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Mockery\MockInterface;
 use Tests\TestCase;
@@ -725,6 +726,67 @@ class ChatbotFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.topic', 'ekskul')
             ->assertJsonPath('data.is_answered', true);
+    }
+
+    public function test_self_harm_crisis_returns_immediate_helpline_without_calling_gemini(): void
+    {
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('generateAnswer'));
+
+        foreach ([
+            'aku mau bunuh diri malam ini tolong',
+            'saya tidak mau hidup lagi',
+            'self harm',
+        ] as $message) {
+            $response = $this->postJson('/api/chat/send', ['message' => $message], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'safety_crisis')
+                ->assertJsonPath('data.is_answered', true)
+                ->assertJsonPath('data.tokens_used', 0);
+
+            $reply = $response->json('data.bot_response');
+            $this->assertStringContainsString('112', $reply);
+            $this->assertStringContainsString('119', $reply);
+        }
+    }
+
+    public function test_unrelated_sentence_with_time_of_day_word_is_out_of_scope(): void
+    {
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('generateAnswer'));
+
+        $this->postJson('/api/chat/send', ['message' => 'makan malam enak apa ya?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'out_of_scope')
+            ->assertJsonPath('data.is_answered', false)
+            ->assertJsonPath('data.tokens_used', 0);
+    }
+
+    public function test_gemini_service_joins_non_thought_parts_and_trims_incomplete_truncation(): void
+    {
+        Http::fake([
+            'https://generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [[
+                    'finishReason' => 'MAX_TOKENS',
+                    'content' => [
+                        'parts' => [
+                            ['thought' => true, 'text' => 'Pemikiran internal model.'],
+                            ['text' => 'Kalimat pertama selesai. '],
+                            ['text' => 'Kalimat kedua juga selesai. Pot'],
+                        ],
+                    ],
+                ]],
+                'usageMetadata' => ['totalTokenCount' => 120],
+            ], 200),
+        ]);
+
+        $service = new GeminiService('fake-key', 'gemini-2.5-flash-lite', 1500);
+        $result = $service->generateAnswer('Apa profil sekolah?', 'SMA Widya Darma di Surabaya.');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('Kalimat pertama selesai. Kalimat kedua juga selesai.', $result['text']);
+        $this->assertSame(120, $result['tokens_used']);
+        $this->assertStringNotContainsString('Pemikiran internal', $result['text']);
     }
 
     public function test_live_gemini_call_when_api_key_is_present(): void
