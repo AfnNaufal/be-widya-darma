@@ -53,7 +53,7 @@ class ChatbotService
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'extracurricular', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
         'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
-        'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'kegiatan',
+        'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan', 'kegiatan',
         // Berita & Pengumuman
         'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
@@ -218,7 +218,8 @@ class ChatbotService
             $tokensUsed = 0;
         } else {
             // 5. Cari informasi relevan dari 2 sumber: Knowledge Base resmi & Konten Website Sekolah
-            $matchedKnowledge = $this->searchKnowledgeBase($searchQuery);
+            $matchedKnowledgeItems = $this->searchKnowledgeBases($searchQuery, 3);
+            $matchedKnowledge = $matchedKnowledgeItems->first();
             $websiteMatch = $this->searchWebsiteContent($searchQuery);
             $spmbNeedsConfirmation = $websiteMatch['topic'] === 'spmb'
                 && str_contains($websiteMatch['official_fallback'] ?? '', self::SPMB_UNCONFIRMED);
@@ -229,7 +230,7 @@ class ChatbotService
                 $botResponseText = $asksForGuide ? $websiteMatch['official_fallback'] : self::SPMB_UNCONFIRMED;
                 $topic = 'spmb';
                 $isAnswered = true;
-            } elseif (! $matchedKnowledge && $websiteMatch['context'] === '') {
+            } elseif ($matchedKnowledgeItems->isEmpty() && $websiteMatch['context'] === '') {
                 // Sesuai SDD: Jika tidak ada data di kedua sumber, jangan panggil Gemini (hemat token & hindari halusinasi)
                 $botResponseText = 'Maaf, saya belum menemukan informasi resmi mengenai hal tersebut di data sekolah. Untuk memastikan, kamu bisa menghubungi pihak sekolah lewat halaman Kontak.';
                 $topic = 'unknown';
@@ -240,7 +241,7 @@ class ChatbotService
                 $kbId = $matchedKnowledge?->kb_id;
                 $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic']);
                 $context = $this->buildCombinedContext(
-                    $websiteMatch['official_fallback'] ? null : $matchedKnowledge,
+                    $websiteMatch['official_fallback'] ? null : $matchedKnowledgeItems,
                     $websiteMatch['context'],
                 );
 
@@ -648,28 +649,23 @@ class ChatbotService
      */
     public function searchKnowledgeBase(string $query): ?KnowledgeBase
     {
+        return $this->searchKnowledgeBases($query, 1)->first();
+    }
+
+    /**
+     * Mengambil beberapa artikel Knowledge Base aktif paling relevan berdasarkan skor kata kunci dan waktu pembaruan.
+     *
+     * @return Collection<int, KnowledgeBase>
+     */
+    public function searchKnowledgeBases(string $query, int $limit = 3): Collection
+    {
         $cleanQuery = strtolower(trim($query));
 
         // 1. Kata entitas sekolah umum yang tidak dijadikan penentu topik tunggal
         $schoolEntityWords = ['sma', 'widya', 'darma', 'sekolah', 'smas'];
 
-        // 2. Ekstrak kata kunci yang bermakna (singkirkan stopwords dan nama entitas sekolah)
-        $words = preg_split('/[\s,\.?!]+/', $cleanQuery) ?: [];
-        $meaningfulKeywords = [];
-
-        foreach ($words as $word) {
-            $word = trim($word);
-            if (mb_strlen($word) > 2 && ! in_array($word, $this->stopwords, true) && ! in_array($word, $schoolEntityWords, true)) {
-                $meaningfulKeywords[] = $word;
-                if (str_ends_with($word, 'nya')) {
-                    $stem = mb_substr($word, 0, -3);
-                    if (mb_strlen($stem) >= 3 && ! in_array($stem, $this->stopwords, true) && ! in_array($stem, $schoolEntityWords, true)) {
-                        $meaningfulKeywords[] = $stem;
-                    }
-                }
-            }
-        }
-        $meaningfulKeywords = array_values(array_unique($meaningfulKeywords));
+        // 2. Ekstrak kata kunci yang bermakna (termasuk stemming -nya dan -an)
+        $meaningfulKeywords = $this->extractMeaningfulKeywords($cleanQuery);
 
         // Jika hanya menanyakan nama sekolah/profil umum (misal: "tentang SMA Widya Darma" atau "profil sekolah")
         if (empty($meaningfulKeywords)) {
@@ -687,27 +683,15 @@ class ChatbotService
                         $q->where('category', 'profil')
                             ->orWhere('title', 'LIKE', '%Profil%');
                     })
-                    ->first();
+                    ->orderByDesc('updated_at')
+                    ->limit($limit)
+                    ->get();
             }
 
-            return null;
+            return new Collection;
         }
 
-        // 3. Pencarian kecocokan persis kategori atau judul dengan kata kunci yang ada
-        $categoryMatch = KnowledgeBase::where('is_active', true)
-            ->where(function (Builder $q) use ($meaningfulKeywords) {
-                foreach ($meaningfulKeywords as $keyword) {
-                    $q->orWhere('category', $keyword)
-                        ->orWhere('category', 'LIKE', "%{$keyword}%");
-                }
-            })
-            ->first();
-
-        if ($categoryMatch) {
-            return $categoryMatch;
-        }
-
-        // 4. Pencarian berbasis kata kunci terbobot
+        // 3. Pencarian berbasis kata kunci terbobot pada seluruh artikel aktif
         $candidates = KnowledgeBase::where('is_active', true)
             ->where(function (Builder $q) use ($meaningfulKeywords) {
                 foreach ($meaningfulKeywords as $keyword) {
@@ -716,15 +700,16 @@ class ChatbotService
                         ->orWhereRaw('LOWER(content) LIKE ?', ["%{$keyword}%"]);
                 }
             })
+            ->orderByDesc('updated_at')
+            ->orderByDesc('kb_id')
             ->get();
 
         if ($candidates->isEmpty()) {
-            return null;
+            return new Collection;
         }
 
-        // Hitung skor relevansi sederhana berdasarkan kemunculan kata kunci di title, category, dan content
-        $bestMatch = null;
-        $highestScore = 0;
+        // Hitung skor relevansi sederhana; saat skor sama utamakan artikel terbaru
+        $scored = [];
 
         foreach ($candidates as $kb) {
             $score = 0;
@@ -736,7 +721,9 @@ class ChatbotService
                 if (str_contains($titleLower, $word)) {
                     $score += 6; // Bobot tinggi jika ada di judul
                 }
-                if (str_contains($catLower, $word)) {
+                if ($catLower === $word) {
+                    $score += 8; // Kecocokan kategori persis
+                } elseif (str_contains($catLower, $word)) {
                     $score += 5; // Bobot tinggi jika ada di kategori
                 }
                 if (str_contains($contentLower, $word)) {
@@ -744,14 +731,19 @@ class ChatbotService
                 }
             }
 
-            if ($score > $highestScore) {
-                $highestScore = $score;
-                $bestMatch = $kb;
+            if ($score >= 2) {
+                $scored[] = [
+                    'kb' => $kb,
+                    'score' => $score,
+                    'updated_ts' => $kb->updated_at?->getTimestamp() ?? 0,
+                    'kb_id' => $kb->kb_id,
+                ];
             }
         }
 
-        // Memerlukan skor minimal agar tidak salah mencocokkan informasi yang tidak relevan
-        return $highestScore >= 3 ? $bestMatch : null;
+        usort($scored, static fn (array $a, array $b): int => [$b['score'], $b['updated_ts'], $b['kb_id']] <=> [$a['score'], $a['updated_ts'], $a['kb_id']]);
+
+        return new Collection(array_map(static fn (array $item): KnowledgeBase => $item['kb'], array_slice($scored, 0, $limit)));
     }
 
     /**
@@ -805,14 +797,19 @@ class ChatbotService
     }
 
     /**
-     * Menggabungkan konteks dari Knowledge Base dan Konten Website Profil Sekolah.
+     * Menggabungkan konteks dari Knowledge Base (satu atau beberapa artikel) dan Konten Website Profil Sekolah.
+     *
+     * @param  KnowledgeBase|Collection<int, KnowledgeBase>|null  $knowledgeBase
      */
-    public function buildCombinedContext(?KnowledgeBase $knowledgeBase, string $websiteContext): string
+    public function buildCombinedContext(KnowledgeBase|Collection|null $knowledgeBase, string $websiteContext): string
     {
         $sections = [];
 
-        if ($knowledgeBase) {
+        if ($knowledgeBase instanceof KnowledgeBase) {
             $sections[] = "[SUMBER 1: KNOWLEDGE BASE RESMI]\n".$this->buildContext($knowledgeBase);
+        } elseif ($knowledgeBase instanceof Collection && $knowledgeBase->isNotEmpty()) {
+            $kbBlocks = $knowledgeBase->map(fn (KnowledgeBase $item) => $this->buildContext($item))->all();
+            $sections[] = "[SUMBER 1: KNOWLEDGE BASE RESMI]\n".implode("\n---\n", $kbBlocks);
         }
 
         if ($websiteContext !== '') {
@@ -889,10 +886,22 @@ class ChatbotService
             $word = trim($word);
             if (mb_strlen($word) > 2 && ! in_array($word, $this->stopwords, true) && ! in_array($word, $schoolEntityWords, true)) {
                 $meaningful[] = $word;
+                if (str_ends_with($word, 'nya')) {
+                    $stem = mb_substr($word, 0, -3);
+                    if (mb_strlen($stem) >= 3 && ! in_array($stem, $this->stopwords, true) && ! in_array($stem, $schoolEntityWords, true)) {
+                        $meaningful[] = $stem;
+                    }
+                }
+                if (str_ends_with($word, 'an')) {
+                    $stem = mb_substr($word, 0, -2);
+                    if (mb_strlen($stem) >= 4 && ! in_array($stem, $this->stopwords, true) && ! in_array($stem, $schoolEntityWords, true)) {
+                        $meaningful[] = $stem;
+                    }
+                }
             }
         }
 
-        return $meaningful;
+        return array_values(array_unique($meaningful));
     }
 
     /**
@@ -1091,11 +1100,43 @@ class ChatbotService
             return null;
         }
 
-        $items = Teacher::query()
-            ->orderBy('sort_order')
-            ->orderBy('name')
-            ->limit(15)
-            ->get(['name', 'role', 'bio']);
+        $asksPrincipal = $this->containsAny($cleanQuery, ['kepala sekolah', 'kepsek', 'principal']);
+        $ignoredWords = [
+            'guru', 'pengajar', 'pendidik', 'tenaga', 'wali', 'kelas', 'staf',
+            'kepala', 'kepsek', 'teacher', 'principal', 'daftar', 'profil',
+            'nama', 'siapa', 'saja', 'berapa', 'jumlah', 'ada',
+        ];
+        $specificKeywords = array_values(array_diff($keywords, $ignoredWords));
+
+        $prioritized = new Collection;
+        if ($asksPrincipal || $specificKeywords !== []) {
+            $prioritized = Teacher::query()
+                ->where(function (Builder $q) use ($asksPrincipal, $specificKeywords) {
+                    if ($asksPrincipal) {
+                        $q->orWhereRaw('LOWER(role) LIKE ?', ['%kepala%']);
+                    }
+                    foreach ($specificKeywords as $word) {
+                        $q->orWhereRaw('LOWER(name) LIKE ?', ["%{$word}%"])
+                            ->orWhereRaw('LOWER(role) LIKE ?', ["%{$word}%"]);
+                    }
+                })
+                ->orderBy('sort_order')
+                ->orderBy('name')
+                ->limit(15)
+                ->get(['teacher_id', 'name', 'role', 'bio']);
+        }
+
+        $items = $prioritized;
+        if ($items->count() < 15) {
+            $excludeIds = $items->pluck('teacher_id')->all();
+            $fallback = Teacher::query()
+                ->when($excludeIds !== [], fn (Builder $q) => $q->whereNotIn('teacher_id', $excludeIds))
+                ->orderBy('sort_order')
+                ->orderBy('name')
+                ->limit(15 - $items->count())
+                ->get(['teacher_id', 'name', 'role', 'bio']);
+            $items = $items->concat($fallback);
+        }
 
         $entries = [];
         foreach ($items as $item) {
