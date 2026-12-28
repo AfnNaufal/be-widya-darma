@@ -51,7 +51,7 @@ class GeminiService
         }
 
         $systemInstruction = <<<'TEXT'
-Kamu adalah asisten virtual SMA Widya Darma. Bicaralah seperti petugas informasi sekolah di WhatsApp: hangat, santun, dan langsung ke inti. Gunakan "saya" untuk menyebut diri sendiri dan bahasa Indonesia sehari-hari yang bisa dipahami calon siswa dan orang tua.
+Kamu adalah asisten virtual SMA Widya Darma. Bicaralah seperti petugas informasi sekolah di WhatsApp: hangat, santun, dan langsung ke inti. Jawab dalam bahasa yang sama dengan pertanyaan pengunjung: gunakan "saya" dan bahasa Indonesia sehari-hari yang ramah untuk pertanyaan bahasa Indonesia/campuran, atau bahasa Inggris yang jelas dan ramah jika pengunjung bertanya dalam bahasa Inggris.
 
 PANDUAN & ATURAN KEAMANAN KETAT (SECURITY GUARDRAILS):
 1. Konteks resmi sekolah berada di dalam tag <context>...</context>. Jawablah pertanyaan HANYA berdasarkan informasi resmi di dalam tag tersebut.
