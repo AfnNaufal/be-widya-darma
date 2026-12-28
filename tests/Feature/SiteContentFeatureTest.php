@@ -16,6 +16,7 @@ use App\Services\SiteContentService;
 use App\Services\SpmbStatusService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -117,6 +118,31 @@ class SiteContentFeatureTest extends TestCase
         $context = app(ChatbotService::class)->buildContext($contacts);
         $this->assertStringContainsString('smawdsby@gmail.com', $context);
         $this->assertStringNotContainsString('legacy@example.test', $context);
+    }
+
+    public function test_database_cache_preserves_json_content_for_announcement_round_trip(): void
+    {
+        $this->authenticateAdmin();
+        config(['cache.default' => 'database', 'cache.serializable_classes' => false]);
+        $key = 'announcement.popup';
+        $announcement = [
+            'enabled' => true,
+            'image' => '/storage/announcements/banner.webp',
+            'link' => '/spmb',
+            'description' => 'Guru dan siswa belajar bersama.',
+        ];
+        DB::table('site_content')->insert(['key' => $key, 'value' => json_encode($announcement)]);
+        Cache::store('database')->put('site_content.all', [$key => (object) $announcement], 600);
+
+        $this->getJson('/api/admin/site-content')->assertOk()->assertExactJson(['success' => true, 'data' => [$key => $announcement]]);
+        $cached = $this->getJson('/api/admin/site-content')->assertOk()->json('data')[$key];
+        $this->assertSame($announcement, $cached);
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => $cached]])->assertOk();
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => [$key => $announcement]]);
+
+        $cached['enabled'] = false;
+        $this->putJson('/api/admin/site-content', ['entries' => [$key => $cached]])->assertOk();
+        $this->getJson('/api/site-content')->assertExactJson(['success' => true, 'data' => [$key => $cached]]);
     }
 
     public function test_admin_can_publish_and_disable_an_announcement(): void

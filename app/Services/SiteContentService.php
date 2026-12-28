@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 
 class SiteContentService
 {
-    public const CACHE_KEY = 'site_content.all';
+    public const CACHE_KEY = 'site_content.raw.v2';
 
     private const DEFAULT_VISION = 'Unggul dalam kepribadian optimal dalam intelektual';
 
@@ -129,26 +129,24 @@ class SiteContentService
      */
     public function get(?array $keys = null): array
     {
-        $all = Cache::remember(self::CACHE_KEY, now()->addMinutes(10), function (): array {
+        // Cache JSON strings, not decoded objects: the cache store disallows PHP class deserialization.
+        $raw = Cache::remember(self::CACHE_KEY, now()->addMinutes(10), function (): array {
             return DB::table('site_content')
                 ->whereIn('key', self::EDITABLE_KEYS)
                 ->pluck('value', 'key')
-                ->filter(fn (string $value, string $key): bool => in_array($key, self::EDITABLE_KEYS, true))
-                ->map(function (string $value, string $key): mixed {
-                    $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
-
-                    return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
-                })
                 ->all();
         });
 
-        if ($keys === null) {
-            return $all;
+        if ($keys !== null) {
+            $allowed = array_flip(array_intersect(self::EDITABLE_KEYS, $keys));
+            $raw = array_intersect_key($raw, $allowed);
         }
 
-        $allowed = array_flip(array_intersect(self::EDITABLE_KEYS, $keys));
+        return collect($raw)->map(function (string $value, string $key): mixed {
+            $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
 
-        return array_intersect_key($all, $allowed);
+            return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
+        })->all();
     }
 
     public static function validRequirement(mixed $item): bool
