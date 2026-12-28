@@ -7,8 +7,6 @@ use App\Models\ChatMessage;
 use App\Models\ChatSession;
 use App\Models\Extracurricular;
 use App\Models\Gallery;
-use App\Models\KnowledgeBase;
-use App\Models\News;
 use App\Models\PageVisit;
 use App\Models\Program;
 use App\Models\Spmb;
@@ -27,8 +25,19 @@ class DashboardController extends Controller
      */
     public function stats(): JsonResponse
     {
-        $totalNews = News::count();
-        $publishedNews = News::published()->count();
+        $newsCounts = DB::table('news')
+            ->selectRaw(
+                "COUNT(*) as total, COALESCE(SUM(CASE WHEN status IN ('Terbit', 'published') AND (published_at IS NULL OR published_at <= ?) THEN 1 ELSE 0 END), 0) as published",
+                [now()]
+            )
+            ->first();
+
+        $totalNews = (int) ($newsCounts->total ?? 0);
+        $publishedNews = (int) ($newsCounts->published ?? 0);
+
+        $kbCounts = DB::table('knowledge_base')
+            ->selectRaw('COUNT(*) as total, COALESCE(SUM(CASE WHEN is_active = true THEN 1 ELSE 0 END), 0) as active')
+            ->first();
 
         $contentSummary = [
             'news' => [
@@ -49,8 +58,8 @@ class DashboardController extends Controller
                 'total' => Teacher::count(),
             ],
             'knowledge_base' => [
-                'total' => KnowledgeBase::count(),
-                'active' => KnowledgeBase::where('is_active', true)->count(),
+                'total' => (int) ($kbCounts->total ?? 0),
+                'active' => (int) ($kbCounts->active ?? 0),
             ],
             'spmb' => $this->spmbStats(),
             'website_traffic' => [
@@ -95,17 +104,27 @@ class DashboardController extends Controller
     public function chatbotStats(): JsonResponse
     {
         $totalSessions = ChatSession::count();
-        $totalUserQuestions = ChatMessage::where('sender', 'user')->count();
-        $totalBotResponses = ChatMessage::where('sender', 'bot')->count();
 
-        $answeredCount = ChatMessage::where('sender', 'bot')->where('is_answered', true)->count();
-        $unansweredCount = ChatMessage::where('sender', 'bot')->where('is_answered', false)->count();
+        $messageSummary = DB::table('chat_messages')
+            ->selectRaw(
+                "COALESCE(SUM(CASE WHEN sender = 'user' THEN 1 ELSE 0 END), 0) as total_user_questions,
+                 COALESCE(SUM(CASE WHEN sender = 'bot' THEN 1 ELSE 0 END), 0) as total_bot_responses,
+                 COALESCE(SUM(CASE WHEN sender = 'bot' AND is_answered = true THEN 1 ELSE 0 END), 0) as answered_count,
+                 COALESCE(SUM(CASE WHEN sender = 'bot' AND is_answered = false THEN 1 ELSE 0 END), 0) as unanswered_count,
+                 COALESCE(SUM(tokens_used), 0) as total_tokens_used"
+            )
+            ->first();
+
+        $totalUserQuestions = (int) ($messageSummary->total_user_questions ?? 0);
+        $totalBotResponses = (int) ($messageSummary->total_bot_responses ?? 0);
+        $answeredCount = (int) ($messageSummary->answered_count ?? 0);
+        $unansweredCount = (int) ($messageSummary->unanswered_count ?? 0);
 
         $answeredRate = $totalBotResponses > 0
             ? round(($answeredCount / $totalBotResponses) * 100, 1)
             : 0.0;
 
-        $totalTokensUsed = (int) ChatMessage::sum('tokens_used');
+        $totalTokensUsed = (int) ($messageSummary->total_tokens_used ?? 0);
 
         // Distribusi topik populer (SRS FR-22)
         $popularTopics = ChatMessage::whereNotNull('topic')
@@ -115,30 +134,37 @@ class DashboardController extends Controller
             ->orderByDesc('count')
             ->get();
 
-        // 10 pertanyaan pengunjung terakhir yang belum terjawab / di luar konteks
-        $unansweredBotMessages = ChatMessage::where('sender', 'bot')
-            ->where('is_answered', false)
-            ->whereIn('topic', ['unknown', 'out_of_scope'])
-            ->orderByDesc('created_at')
-            ->take(10)
-            ->get();
+        // 10 pertanyaan pengunjung terakhir yang belum terjawab / di luar konteks (tanpa N+1 query)
+        $legacyQuestion = DB::table('chat_messages as older_question')
+            ->select('older_question.message_id')
+            ->whereColumn('older_question.session_id', 'bot.session_id')
+            ->where('older_question.sender', 'user')
+            ->whereColumn('older_question.created_at', '<=', 'bot.created_at')
+            ->whereColumn('older_question.message_id', '<', 'bot.message_id')
+            ->orderByDesc('older_question.message_id')
+            ->limit(1);
 
-        $recentUnanswered = [];
-        foreach ($unansweredBotMessages as $botMsg) {
-            // Ambil pesan user persis sebelum bot response ini dalam session yang sama
-            $userMsg = ChatMessage::where('session_id', $botMsg->session_id)
-                ->where('sender', 'user')
-                ->where('created_at', '<=', $botMsg->created_at)
-                ->orderByDesc('message_id')
-                ->first();
-
-            $recentUnanswered[] = [
-                'question' => $userMsg?->message ?? '(Pertanyaan tidak tercatat)',
-                'bot_response' => $botMsg->message,
-                'topic' => $botMsg->topic,
-                'created_at' => $botMsg->created_at,
-            ];
-        }
+        $recentUnanswered = DB::table('chat_messages as bot')
+            ->leftJoin('chat_messages as direct_q', 'direct_q.message_id', '=', 'bot.reply_to_message_id')
+            ->leftJoin('chat_messages as legacy_q', function ($join) use ($legacyQuestion) {
+                $join->whereNull('direct_q.message_id')
+                    ->where('legacy_q.message_id', '=', $legacyQuestion);
+            })
+            ->where('bot.sender', 'bot')
+            ->where('bot.is_answered', false)
+            ->whereIn('bot.topic', ['unknown', 'out_of_scope'])
+            ->orderByDesc('bot.created_at')
+            ->limit(10)
+            ->select(['bot.message as bot_response', 'bot.topic', 'bot.created_at'])
+            ->selectRaw('COALESCE(direct_q.message, legacy_q.message) as question')
+            ->get()
+            ->map(fn ($row) => [
+                'question' => $row->question ?? '(Pertanyaan tidak tercatat)',
+                'bot_response' => $row->bot_response,
+                'topic' => $row->topic,
+                'created_at' => Carbon::parse($row->created_at),
+            ])
+            ->all();
 
         return response()->json([
             'success' => true,
@@ -260,16 +286,18 @@ class DashboardController extends Controller
     {
         $start = now()->subMonths($months - 1)->startOfMonth();
 
-        $allVisits = PageVisit::select('visited_at', 'visitor_hash')
-            ->where('visited_at', '>=', $start)
-            ->get();
+        $monthExpr = match (DB::connection()->getDriverName()) {
+            'pgsql' => "TO_CHAR(visited_at, 'YYYY-MM')",
+            'sqlite' => "strftime('%Y-%m', visited_at)",
+            default => "DATE_FORMAT(visited_at, '%Y-%m')",
+        };
 
-        $grouped = [];
-        foreach ($allVisits as $visit) {
-            $monthKey = Carbon::parse($visit->visited_at)->format('Y-m');
-            $grouped[$monthKey]['views'] = ($grouped[$monthKey]['views'] ?? 0) + 1;
-            $grouped[$monthKey]['visitors'][$visit->visitor_hash] = true;
-        }
+        $rows = PageVisit::query()
+            ->selectRaw("{$monthExpr} as visit_month, COUNT(*) as views, COUNT(DISTINCT visitor_hash) as unique_visitors")
+            ->where('visited_at', '>=', $start)
+            ->groupByRaw($monthExpr)
+            ->get()
+            ->keyBy('visit_month');
 
         $monthNames = [
             1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
@@ -281,14 +309,14 @@ class DashboardController extends Controller
         for ($i = $months - 1; $i >= 0; $i--) {
             $dateObj = now()->subMonths($i);
             $monthKey = $dateObj->format('Y-m');
-            $entry = $grouped[$monthKey] ?? null;
+            $row = $rows->get($monthKey);
 
             $result[] = [
                 'month' => $monthKey,
                 'label' => $monthNames[$dateObj->month],
                 'year' => $dateObj->format('Y'),
-                'views' => (int) ($entry['views'] ?? 0),
-                'unique_visitors' => isset($entry['visitors']) ? count($entry['visitors']) : 0,
+                'views' => (int) ($row->views ?? 0),
+                'unique_visitors' => (int) ($row->unique_visitors ?? 0),
             ];
         }
 

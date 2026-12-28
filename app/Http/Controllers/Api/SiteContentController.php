@@ -64,6 +64,8 @@ class SiteContentController extends Controller
             }
         }, attempts: 3);
 
+        $this->siteContent->clearCache();
+
         return $this->show();
     }
 }

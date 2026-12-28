@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Models\SchoolProfile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class SiteContentService
 {
+    public const CACHE_KEY = 'site_content.all';
+
     private const DEFAULT_VISION = 'Unggul dalam kepribadian optimal dalam intelektual';
 
     /** @var array{address: string, email: string, whatsapp: string} */
@@ -115,24 +118,37 @@ class SiteContentService
         ];
     }
 
+    public function clearCache(): void
+    {
+        Cache::forget(self::CACHE_KEY);
+    }
+
     /**
      * @param  list<string>|null  $keys
      * @return array<string, mixed>
      */
     public function get(?array $keys = null): array
     {
-        $allowed = $keys === null ? self::EDITABLE_KEYS : array_intersect(self::EDITABLE_KEYS, $keys);
+        $all = Cache::remember(self::CACHE_KEY, now()->addMinutes(10), function (): array {
+            return DB::table('site_content')
+                ->whereIn('key', self::EDITABLE_KEYS)
+                ->pluck('value', 'key')
+                ->filter(fn (string $value, string $key): bool => in_array($key, self::EDITABLE_KEYS, true))
+                ->map(function (string $value, string $key): mixed {
+                    $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
 
-        return DB::table('site_content')
-            ->whereIn('key', $allowed)
-            ->pluck('value', 'key')
-            ->filter(fn (string $value, string $key): bool => in_array($key, $allowed, true))
-            ->map(function (string $value, string $key): mixed {
-                $decoded = json_decode($value, flags: JSON_THROW_ON_ERROR);
+                    return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
+                })
+                ->all();
+        });
 
-                return $key === self::SPMB_SCHEDULE ? self::withoutWaveDiscounts($decoded) : $decoded;
-            })
-            ->all();
+        if ($keys === null) {
+            return $all;
+        }
+
+        $allowed = array_flip(array_intersect(self::EDITABLE_KEYS, $keys));
+
+        return array_intersect_key($all, $allowed);
     }
 
     public static function validRequirement(mixed $item): bool

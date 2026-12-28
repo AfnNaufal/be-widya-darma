@@ -3,8 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\Admin;
+use App\Models\ChatMessage;
+use App\Models\ChatSession;
 use App\Models\KnowledgeBase;
 use App\Models\News;
+use App\Models\PageVisit;
 use App\Models\Teacher;
 use App\Services\ChatbotService;
 use App\Services\GeminiService;
@@ -326,6 +329,7 @@ class SiteContentFeatureTest extends TestCase
         foreach ($entries as $key => $value) {
             DB::table('site_content')->insert(['key' => $key, 'value' => json_encode($value)]);
         }
+        app(SiteContentService::class)->clearCache();
         $this->assertSame('Jadwal perlu konfirmasi', $this->getJson('/api/site-content')->json('data')['spmb.period.status']);
         $this->getJson('/api/admin/dashboard/stats')->assertJsonPath('data.spmb.is_active', false);
         $this->assertStringContainsString('perlu dikonfirmasi', app(ChatbotService::class)->searchWebsiteContent('Jadwal SPMB')['official_fallback']);
@@ -627,6 +631,159 @@ class SiteContentFeatureTest extends TestCase
             ->assertOk()->json('data.bot_response');
         $this->assertStringContainsString('Misi pertama terbaru.', $missionReply);
         $this->assertStringContainsString('Misi kedua terbaru.', $missionReply);
+    }
+
+    public function test_site_content_is_cached_and_invalidated_on_admin_update(): void
+    {
+        $this->authenticateAdmin();
+        $this->putJson('/api/admin/site-content', [
+            'entries' => [SiteContentService::SPMB_YEAR => '2027/2028'],
+        ])->assertOk();
+
+        // Warm cache
+        $this->getJson('/api/site-content')->assertOk()
+            ->assertJsonPath('data', [SiteContentService::SPMB_YEAR => '2027/2028']);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $this->getJson('/api/site-content')->assertOk()
+            ->assertJsonPath('data', [SiteContentService::SPMB_YEAR => '2027/2028']);
+        $queries = array_column(DB::getQueryLog(), 'query');
+        DB::disableQueryLog();
+
+        $siteContentReads = array_filter($queries, fn (string $sql) => str_contains($sql, 'site_content'));
+        $this->assertCount(0, $siteContentReads);
+
+        // Update invalidates cache immediately
+        $this->putJson('/api/admin/site-content', [
+            'entries' => [SiteContentService::SPMB_YEAR => '2028/2029'],
+        ])->assertOk();
+
+        $this->getJson('/api/site-content')->assertOk()
+            ->assertJsonPath('data', [SiteContentService::SPMB_YEAR => '2028/2029']);
+    }
+
+    public function test_dashboard_stats_aggregates_monthly_traffic_news_and_knowledge_base_counts(): void
+    {
+        $admin = $this->authenticateAdmin();
+        $admin->news()->create([
+            'title' => 'Terbit', 'slug' => 'terbit-1', 'content' => 'Isi',
+            'status' => 'Terbit', 'published_at' => now()->subDay(),
+        ]);
+        $admin->news()->create([
+            'title' => 'Draf', 'slug' => 'draf-1', 'content' => 'Isi',
+            'status' => 'Draf', 'published_at' => null,
+        ]);
+        $admin->news()->create([
+            'title' => 'Terjadwal', 'slug' => 'jadwal-1', 'content' => 'Isi',
+            'status' => 'Terbit', 'published_at' => now()->addDay(),
+        ]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id, 'category' => 'spmb', 'title' => 'Aktif',
+            'content' => 'Info', 'is_active' => true,
+        ]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id, 'category' => 'spmb', 'title' => 'Nonaktif',
+            'content' => 'Info', 'is_active' => false,
+        ]);
+
+        $lastMonth = now()->subMonthNoOverflow()->startOfMonth()->addDays(2);
+        PageVisit::create(['page_path' => '/', 'visitor_hash' => hash('sha256', 'u1'), 'visited_at' => now()]);
+        PageVisit::create(['page_path' => '/profil', 'visitor_hash' => hash('sha256', 'u1'), 'visited_at' => now()]);
+        PageVisit::create(['page_path' => '/', 'visitor_hash' => hash('sha256', 'u2'), 'visited_at' => $lastMonth]);
+
+        $response = $this->getJson('/api/admin/dashboard/stats')->assertOk();
+        $response->assertJsonPath('data.news.total', 3)
+            ->assertJsonPath('data.news.published', 1)
+            ->assertJsonPath('data.news.draft', 2)
+            ->assertJsonPath('data.knowledge_base.total', 2)
+            ->assertJsonPath('data.knowledge_base.active', 1);
+
+        $monthly = collect($response->json('data.website_traffic.monthly'))->keyBy('month');
+        $this->assertSame(2, $monthly->get(now()->format('Y-m'))['views']);
+        $this->assertSame(1, $monthly->get(now()->format('Y-m'))['unique_visitors']);
+        $this->assertSame(1, $monthly->get($lastMonth->format('Y-m'))['views']);
+        $this->assertSame(1, $monthly->get($lastMonth->format('Y-m'))['unique_visitors']);
+    }
+
+    public function test_dashboard_chatbot_stats_avoids_n_plus_one_for_unanswered_questions(): void
+    {
+        $this->authenticateAdmin();
+        $session = ChatSession::create(['visitor_token' => 'stats-n1', 'started_at' => now()]);
+
+        // Direct reply_to_message_id pairs
+        for ($i = 1; $i <= 5; $i++) {
+            $user = ChatMessage::create([
+                'session_id' => $session->session_id,
+                'sender' => 'user',
+                'message' => "Pertanyaan langsung {$i}",
+                'created_at' => now()->subMinutes(20 - $i),
+            ]);
+            ChatMessage::create([
+                'session_id' => $session->session_id,
+                'reply_to_message_id' => $user->message_id,
+                'sender' => 'bot',
+                'message' => "Belum tahu {$i}",
+                'topic' => 'unknown',
+                'is_answered' => false,
+                'tokens_used' => 10,
+                'created_at' => now()->subMinutes(20 - $i),
+            ]);
+        }
+
+        // Legacy pair without reply_to_message_id
+        ChatMessage::create([
+            'session_id' => $session->session_id,
+            'sender' => 'user',
+            'message' => 'Pertanyaan legacy',
+            'created_at' => now()->subMinute(),
+        ]);
+        ChatMessage::create([
+            'session_id' => $session->session_id,
+            'sender' => 'bot',
+            'message' => 'Luar topik legacy',
+            'topic' => 'out_of_scope',
+            'is_answered' => false,
+            'tokens_used' => 0,
+            'created_at' => now()->subMinute(),
+        ]);
+
+        // Answered pair
+        $answeredUser = ChatMessage::create([
+            'session_id' => $session->session_id,
+            'sender' => 'user',
+            'message' => 'Halo',
+            'created_at' => now(),
+        ]);
+        ChatMessage::create([
+            'session_id' => $session->session_id,
+            'reply_to_message_id' => $answeredUser->message_id,
+            'sender' => 'bot',
+            'message' => 'Halo juga!',
+            'topic' => 'greeting',
+            'is_answered' => true,
+            'tokens_used' => 25,
+            'created_at' => now(),
+        ]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        $response = $this->getJson('/api/admin/dashboard/chatbot-stats')->assertOk();
+        $chatMessageQueries = array_filter(
+            array_column(DB::getQueryLog(), 'query'),
+            fn (string $sql) => str_contains($sql, 'chat_messages')
+        );
+        DB::disableQueryLog();
+
+        $this->assertLessThanOrEqual(3, count($chatMessageQueries));
+        $response->assertJsonPath('data.summary.total_sessions', 1)
+            ->assertJsonPath('data.summary.total_user_questions', 7)
+            ->assertJsonPath('data.summary.total_bot_responses', 7)
+            ->assertJsonPath('data.summary.answered_count', 1)
+            ->assertJsonPath('data.summary.unanswered_count', 6)
+            ->assertJsonPath('data.summary.total_tokens_used', 75)
+            ->assertJsonPath('data.recent_unanswered_questions.0.question', 'Pertanyaan legacy')
+            ->assertJsonPath('data.recent_unanswered_questions.1.question', 'Pertanyaan langsung 5');
     }
 
     private function authenticateAdmin(): Admin
