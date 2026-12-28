@@ -261,10 +261,10 @@ class ChatbotService
                 // 6. Konteks ditemukan: gabungkan kedua sumber yang tersedia dan minta Gemini menghasilkan jawaban natural
                 $kbId = $matchedKnowledge?->kb_id;
                 $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic'] ?? $inheritedTopic);
-                $context = $this->buildCombinedContext(
-                    $websiteMatch['official_fallback'] ? null : $matchedKnowledgeItems,
-                    $websiteMatch['context'],
-                );
+                $kbForContext = $websiteMatch['official_fallback']
+                    ? $matchedKnowledgeItems->reject(fn (KnowledgeBase $item) => strtolower($item->category) === strtolower((string) $websiteMatch['topic']))
+                    : $matchedKnowledgeItems;
+                $context = $this->buildCombinedContext($kbForContext, $websiteMatch['context']);
 
                 // Ambil hingga 4 pesan sebelumnya untuk multi-turn context
                 $recentHistory = $this->recentHistory($session, $userMessage->message_id);
@@ -957,6 +957,12 @@ class ChatbotService
                     $stem = mb_substr($word, 0, -3);
                     if (mb_strlen($stem) >= 3 && ! in_array($stem, $this->stopwords, true) && ! in_array($stem, $schoolEntityWords, true)) {
                         $meaningful[] = $stem;
+                        if (str_ends_with($stem, 'an')) {
+                            $baseStem = mb_substr($stem, 0, -2);
+                            if (mb_strlen($baseStem) >= 4 && ! in_array($baseStem, $this->stopwords, true) && ! in_array($baseStem, $schoolEntityWords, true)) {
+                                $meaningful[] = $baseStem;
+                            }
+                        }
                     }
                 }
                 if (str_ends_with($word, 'an')) {
@@ -979,7 +985,7 @@ class ChatbotService
     protected function containsAny(string $text, array $triggers): bool
     {
         foreach ($triggers as $trigger) {
-            if (mb_strlen($trigger) <= 3) {
+            if (mb_strlen($trigger) <= 4) {
                 if (preg_match('/\b'.preg_quote($trigger, '/').'(?:nya)?\b/iu', $text) === 1) {
                     return true;
                 }
@@ -1058,16 +1064,26 @@ class ChatbotService
     protected function fetchSpmbContext(string $cleanQuery, array $keywords): ?string
     {
         $spmbTriggers = [
-            'spmb', 'ppdb', 'daftar', 'pendaftaran', 'registration', 'admission', 'syarat', 'persyaratan',
+            'spmb', 'ppdb', 'mendaftar', 'pendaftaran', 'registration', 'admission', 'syarat', 'persyaratan',
+            'cara daftar', 'syarat daftar', 'mau daftar', 'ingin daftar', 'daftar ulang',
+            'daftar sekolah', 'daftar sma', 'daftar siswa', 'daftar spmb', 'daftar ppdb',
             'cara masuk', 'syarat masuk', 'mau masuk', 'ingin masuk', 'masuk sma', 'masuk sekolah',
-            'biaya', 'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'seleksi',
+            'biaya', 'spp', 'uang pangkal', 'uang gedung', 'uang sekolah', 'uang daftar', 'formulir', 'jadwal', 'gelombang', 'seleksi',
             'murid baru', 'siswa baru', 'beasiswa', 'ijazah', 'skl', 'surat keterangan lulus',
             'pas foto', 'pasfoto', 'berkas', 'dokumen', 'dokumen pendaftaran', 'tahun ajaran',
             'formulir', 'ambil formulir', 'kantor tu', 'tata usaha',
             'jam kerja', 'jam buka', 'jam operasional',
         ];
 
-        if (! $this->containsAny($cleanQuery, $spmbTriggers)) {
+        $hasNonSpmbScheduleContext = $this->containsAny($cleanQuery, [
+            'ekskul', 'ekstrakurikuler', 'pramuka', 'futsal', 'basket', 'karawitan',
+            'tartil', 'pmr', 'voli', 'english club', 'latihan', 'pelajaran',
+        ]);
+        $hasExplicitSpmbContext = $this->containsAny($cleanQuery, [
+            'spmb', 'ppdb', 'pendaftaran', 'gelombang', 'mendaftar', 'formulir', 'syarat daftar', 'cara daftar',
+        ]);
+
+        if (($hasNonSpmbScheduleContext && ! $hasExplicitSpmbContext) || ! $this->containsAny($cleanQuery, $spmbTriggers)) {
             return null;
         }
 
@@ -1288,7 +1304,8 @@ class ChatbotService
     {
         $ekskulTriggers = [
             'ekskul', 'ekstrakurikuler', 'extracurricular', 'klub', 'club', 'organisasi siswa',
-            'pembina', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal', 'voli', 'musik', 'tari', 'pmr', 'rohis',
+            'pembina', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal', 'voli', 'musik', 'tari',
+            'pmr', 'rohis', 'karawitan', 'tartil', 'english club',
         ];
 
         $isExplicit = $this->containsAny($cleanQuery, $ekskulTriggers);

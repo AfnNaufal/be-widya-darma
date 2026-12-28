@@ -1378,6 +1378,93 @@ class ChatbotFeatureTest extends TestCase
             ->assertJsonPath('data.tokens_used', 0);
     }
 
+    public function test_ruang_and_ruangannya_do_not_trigger_spmb_uang_and_retrieve_classroom_kb(): void
+    {
+        $admin = Admin::create(['name' => 'Admin ruang', 'email' => 'ruang@example.test', 'password' => Str::random(36)]);
+        KnowledgeBase::create([
+            'admin_id' => $admin->admin_id,
+            'category' => 'fasilitas',
+            'title' => 'Ruang Kelas',
+            'content' => 'Jumlah ruang kelas di SMA Widya Darma ada 14, dilengkapi AC dan Wi-Fi.',
+            'is_active' => true,
+        ]);
+        DB::table('site_content')->insert([
+            'key' => SiteContentService::SPMB_YEAR,
+            'value' => json_encode('2026/2027', JSON_THROW_ON_ERROR),
+        ]);
+        app(SiteContentService::class)->clearCache();
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->times(3)
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, '14')
+                    && ! str_contains($ctx, 'Informasi SPMB resmi dari website:'))
+                ->andReturn([
+                    'success' => true,
+                    'text' => 'Jumlah ruangan kelas di SMA Widya Darma ada 14, dilengkapi AC dan Wi-Fi.',
+                    'tokens_used' => 25,
+                    'error' => null,
+                ]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        foreach (['ruangannya ada berapa', 'ruangan kelasnya ada berapa', 'berapa ruang kelasnya'] as $question) {
+            $this->postJson('/api/chat/send', ['message' => $question], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.topic', 'fasilitas')
+                ->assertJsonPath('data.is_answered', true);
+        }
+    }
+
+    public function test_daftar_list_and_ekskul_jadwal_do_not_get_hijacked_by_spmb(): void
+    {
+        $admin = Admin::create(['name' => 'Admin polysemy', 'email' => 'polysemy@example.test', 'password' => Str::random(36)]);
+        Teacher::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Guru Daftar',
+            'role' => 'Guru Mapel',
+            'sort_order' => 1,
+        ]);
+        Extracurricular::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Futsal',
+            'schedule' => 'Rabu & Sabtu, 15.30 - 17.30 WIB',
+            'description' => 'Latihan futsal sekolah.',
+        ]);
+        DB::table('site_content')->insert([
+            'key' => SiteContentService::SPMB_STATUS,
+            'value' => json_encode('Pendaftaran ditutup', JSON_THROW_ON_ERROR),
+        ]);
+        app(SiteContentService::class)->clearCache();
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Guru Daftar')
+                    && ! str_contains($ctx, 'Informasi SPMB resmi dari website:'))
+                ->andReturn(['success' => true, 'text' => 'Daftar guru mencakup Guru Daftar.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($ctx, 'Rabu & Sabtu, 15.30 - 17.30 WIB')
+                    && ! str_contains($ctx, 'Informasi SPMB resmi dari website:'))
+                ->andReturn(['success' => true, 'text' => 'Jadwal futsal Rabu & Sabtu, 15.30 - 17.30 WIB.', 'tokens_used' => 20, 'error' => null]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        $this->postJson('/api/chat/send', ['message' => 'daftar guru di SMA Widya Darma'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'guru')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'jadwal ekskul futsal kapan?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'ekskul')
+            ->assertJsonPath('data.is_answered', true);
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
