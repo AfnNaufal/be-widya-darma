@@ -306,8 +306,8 @@ class SiteContentFeatureTest extends TestCase
             $id = $this->postJson('/api/admin/teachers', ['name' => "Guru $i"])->assertCreated()->json('data.teacher_id');
         }
         $this->getJson('/api/teachers')->assertJsonCount(101, 'data');
-        $this->putJson("/api/admin/teachers/$id", ['bio' => 'Seni'])->assertOk();
-        $this->getJson("/api/teachers/$id")->assertJsonPath('data.bio', 'Seni');
+        $this->putJson("/api/admin/teachers/$id", ['role' => 'Guru Seni'])->assertOk();
+        $this->getJson("/api/teachers/$id")->assertJsonPath('data.role', 'Guru Seni');
         $this->deleteJson("/api/admin/teachers/$id")->assertOk();
         $this->getJson("/api/teachers/$id")->assertNotFound();
         $this->getJson('/api/teachers')->assertJsonCount(100, 'data');
@@ -370,19 +370,59 @@ class SiteContentFeatureTest extends TestCase
         $this->assertTrue(News::published()->whereKey($response->json('data.news_id'))->exists());
     }
 
+    public function test_teacher_role_update_preserves_legacy_fields_and_updates_public_views(): void
+    {
+        $this->authenticateAdmin();
+        $teacher = Teacher::create([
+            'name' => 'Guru Uji',
+            'role' => 'Guru Matematika',
+            'code' => 'OLD',
+            'bio' => 'Deskripsi lama',
+        ]);
+
+        $this->putJson('/api/admin/teachers/'.$teacher->getKey(), ['role' => 'Guru Seni Budaya'])
+            ->assertOk()->assertJsonPath('data.role', 'Guru Seni Budaya');
+
+        $this->assertDatabaseHas('teachers', [
+            'teacher_id' => $teacher->getKey(),
+            'role' => 'Guru Seni Budaya',
+            'code' => 'OLD',
+            'bio' => 'Deskripsi lama',
+        ]);
+        $this->getJson('/api/teachers/'.$teacher->getKey())->assertOk()
+            ->assertJsonPath('data.role', 'Guru Seni Budaya')
+            ->assertJsonMissingPaths(['data.code', 'data.bio']);
+        $this->getJson('/api/teachers')->assertOk()
+            ->assertJsonPath('data.0.role', 'Guru Seni Budaya')
+            ->assertJsonMissingPaths(['data.0.code', 'data.0.bio']);
+    }
+
+    public function test_teacher_role_rejects_blank_or_overlong_values(): void
+    {
+        $this->authenticateAdmin();
+        $teacher = Teacher::create(['name' => 'Guru Uji', 'role' => 'Guru Matematika']);
+
+        foreach ([null, '  ', str_repeat('a', 256)] as $role) {
+            $this->putJson('/api/admin/teachers/'.$teacher->getKey(), ['role' => $role])
+                ->assertUnprocessable()->assertJsonValidationErrors('role');
+        }
+
+        $this->assertDatabaseHas('teachers', ['teacher_id' => $teacher->getKey(), 'role' => 'Guru Matematika']);
+    }
+
     public function test_teacher_can_be_created_without_a_contact_email(): void
     {
         $this->authenticateAdmin();
         $teacher = $this->postJson('/api/admin/teachers', [
             'name' => 'Nama Guru',
-            'code' => 'NG',
+            'role' => 'Guru Matematika',
         ])->assertCreated()->json('data');
 
         $this->assertArrayNotHasKey('status', $teacher);
         $this->assertDatabaseHas('teachers', ['teacher_id' => $teacher['teacher_id'], 'email' => null]);
         $this->getJson('/api/admin/teachers/'.$teacher['teacher_id'])->assertOk()
             ->assertJsonMissingPath('data.status')->assertJsonMissingPath('data.legacy_status');
-        $this->getJson('/api/teachers/'.$teacher['teacher_id'])->assertOk()->assertJsonPath('data.code', 'NG')
+        $this->getJson('/api/teachers/'.$teacher['teacher_id'])->assertOk()->assertJsonPath('data.role', 'Guru Matematika')
             ->assertJsonMissingPath('data.email');
     }
 
@@ -451,12 +491,14 @@ class SiteContentFeatureTest extends TestCase
     {
         $teacher = Teacher::create([
             'name' => 'Guru Publik',
+            'code' => 'OLD',
+            'bio' => 'Deskripsi lama',
             'email' => 'pengajar@example.test',
             'nip' => '20001234',
             'phone' => '081234567890',
             'address' => 'Alamat pribadi',
         ]);
-        $expectedFields = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio'];
+        $expectedFields = ['teacher_id', 'name', 'role', 'image', 'education'];
 
         $list = $this->getJson('/api/teachers')->assertOk()->json('data.0');
         $detail = $this->getJson('/api/teachers/'.$teacher->getKey())->assertOk()->json('data');

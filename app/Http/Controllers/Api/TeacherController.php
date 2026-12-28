@@ -9,7 +9,7 @@ use Illuminate\Http\Request;
 
 class TeacherController extends Controller
 {
-    private const PUBLIC_FIELDS = ['teacher_id', 'name', 'code', 'role', 'image', 'education', 'bio'];
+    private const PUBLIC_FIELDS = ['teacher_id', 'name', 'role', 'image', 'education'];
 
     /**
      * Mengambil daftar direktori guru & staf untuk halaman publik (/guru).

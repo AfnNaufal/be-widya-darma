@@ -13,7 +13,7 @@ class TeacherRequest extends AdminRequest
             ...$this->adminRules(),
             'name' => [$this->requiredOnCreate(), 'string', 'max:255'],
             'code' => ['nullable', 'string', 'max:20'],
-            'role' => ['nullable', 'string', 'max:255'],
+            'role' => ['sometimes', 'required', 'string', 'max:255'],
             'category' => ['nullable', 'string', 'max:100'],
             'subject' => ['nullable', 'string', 'max:255'],
             'nip' => ['nullable', 'string', 'max:50'],
