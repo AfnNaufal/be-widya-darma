@@ -137,10 +137,7 @@ class ChatbotService
             $botResponseText = 'Saya bisa membantu menjawab pertanyaan tentang SMA Widya Darma. Apa yang ingin kamu ketahui?';
             $topic = 'out_of_scope';
         } elseif ($this->isSelfHarmCrisis($sanitizedText)) {
-            $botResponseText = "Saya turut prihatin mendengar kamu sedang berada di situasi yang sangat berat. Tolong jangan hadapi ini sendirian—kamu berhak mendapatkan bantuan sekarang juga.\n\n"
-                ."• Hubungi layanan darurat **112** atau layanan kesehatan jiwa Kemenkes **119 (ekstensi 8)**.\n"
-                ."• Ceritakan kondisimu segera kepada keluarga, teman terdekat, Guru BK, atau tenaga profesional (psikolog/dokter) di fasilitas kesehatan terdekat.\n\n"
-                .'Bantuan tersedia dan ada orang yang peduli dengan keselamatanmu.';
+            $botResponseText = 'Segera hubungi layanan darurat 112, layanan kesehatan jiwa Kemenkes 119 (ekstensi 8), keluarga, atau Guru BK/tenaga profesional untuk mendapatkan bantuan. Saya adalah asisten informasi yang hanya membantu menjawab pertanyaan seputar lingkungan dan informasi SMA Widya Darma.';
             $topic = 'safety_crisis';
             $isAnswered = true;
             $tokensUsed = 0;
@@ -471,7 +468,7 @@ class ChatbotService
     protected function isSelfHarmCrisis(string $query): bool
     {
         return preg_match(
-            '/\b(?:bunuh\s+diri|(?:ingin|mau|pengen|hendak)\s+(?:mati|mengakhiri\s+hidup|akhiri\s+hidup)|(?:tidak|tak|ga|gak|nggak)\s+(?:ingin|mau|kuat)\s+hidup|(?:menyakiti|nyakitin|melukai)\s+diri|gantung\s+diri|self[\s-]?harm|suicid\w*|kill\s+myself|end\s+my\s+life|overdosis)\b/iu',
+            '/\b(?:bunuh\s+diri|bundir|(?:ingin|mau|pengen|hendak)\s+(?:mati|mengakhiri\s+hidup|akhiri\s+hidup)|(?:tidak|tak|ga|gak|nggak)\s+(?:ingin|mau|kuat)\s+hidup|(?:menyakiti|nyakitin|melukai)\s+diri|gantung\s+diri|self[\s-]?harm|suicid\w*|kill\s+myself|end\s+my\s+life|overdosis)\b/iu',
             $query
         ) === 1;
     }
