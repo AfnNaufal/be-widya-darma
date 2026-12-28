@@ -39,26 +39,28 @@ class ChatbotService
      */
     protected array $schoolKeywords = [
         // Identitas & Umum
-        'sma', 'widya', 'darma', 'sekolah', 'profil', 'visi', 'misi', 'sejarah',
+        'sma', 'widya', 'darma', 'sekolah', 'school', 'profil', 'visi', 'vision', 'misi', 'mission', 'sejarah',
         'akreditasi', 'kepala sekolah', 'kepsek', 'struktur', 'organisasi', 'informasi', 'info',
         // Akademik & Program
         'jurusan', 'ipa', 'ips', 'bahasa', 'kurikulum', 'merdeka', 'kelas', 'pelajaran',
+        'jam masuk', 'jam pulang', 'jam belajar', 'jam sekolah', 'seragam', 'tata tertib', 'peraturan',
         'guru', 'pengajar', 'pendidik', 'prestasi', 'lulusan', 'alumni', 'program',
         // SPMB / PPDB
-        'spmb', 'ppdb', 'daftar', 'pendaftaran', 'syarat', 'persyaratan', 'biaya',
-        'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'kuota', 'seleksi',
+        'spmb', 'ppdb', 'daftar', 'mendaftar', 'pendaftaran', 'syarat', 'persyaratan', 'requirements', 'biaya', 'fee', 'tuition',
+        'spp', 'uang', 'formulir', 'jadwal', 'schedule', 'gelombang', 'kuota', 'seleksi',
         'tes masuk', 'tes seleksi', 'tes peminatan', 'ujian masuk', 'ujian',
-        'beasiswa', 'potongan', 'murid baru', 'siswa baru',
+        'beasiswa', 'potongan', 'murid', 'murid baru', 'siswa', 'siswa baru',
         'staf', 'wali kelas', 'tenaga pendidik', 'teacher', 'principal', 'registration', 'admission',
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'extracurricular', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
         'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
-        'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan', 'kegiatan',
+        'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan',
+        'aula', 'uks', 'bk', 'guru bk', 'bimbingan konseling', 'konseling', 'parkir', 'wifi', 'kegiatan',
         // Berita & Pengumuman
         'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
         'kontak', 'contact', 'contact person', 'cp', 'narahubung', 'humas', 'hubungi',
-        'alamat', 'address', 'lokasi', 'location', 'telepon', 'telp', 'hp', 'phone',
+        'alamat', 'address', 'lokasi', 'location', 'telepon', 'telp', 'no hp', 'nomor hp', 'phone',
         'call center', 'customer service', 'wa', 'whatsapp', 'email', 'instagram', 'ig',
         'sosmed', 'media sosial', 'peta', 'maps', 'gmaps', 'google maps', 'jam kerja', 'jam buka',
     ];
@@ -124,13 +126,20 @@ class ChatbotService
         $isAnswered = false;
         $tokensUsed = 0;
         $publications = new Collection;
-        if (preg_match('/^(?:terus|lalu|kalau|dan)\b.{0,65}\b(?:foto\w*|latar\w*|berkas\w*|syarat\w*)\b/iu', $searchQuery)) {
+        $inheritedTopic = null;
+        if ($this->isContextualFollowUp($searchQuery)) {
             $lastTopic = ChatMessage::where('session_id', $session->session_id)
-                ->where('sender', 'bot')->where('is_answered', true)
-                ->whereNotIn('topic', ['greeting', 'thanks'])
-                ->orderByDesc('message_id')->value('topic');
-            if ($lastTopic === 'spmb') {
-                $searchQuery = 'SPMB '.$searchQuery;
+                ->where('sender', 'bot')
+                ->where('is_answered', true)
+                ->whereNotIn('topic', ['greeting', 'thanks', 'safety_crisis', 'out_of_scope', 'unknown'])
+                ->orderByDesc('message_id')
+                ->value('topic');
+            if (is_string($lastTopic) && trim($lastTopic) !== '') {
+                $inheritedTopic = $lastTopic;
+                $topicPrefix = $lastTopic === 'spmb' ? 'SPMB' : $lastTopic;
+                if (! str_contains(strtolower($searchQuery), strtolower($topicPrefix))) {
+                    $searchQuery = $topicPrefix.' '.$searchQuery;
+                }
             }
         }
 
@@ -188,7 +197,7 @@ class ChatbotService
             && preg_match('/\b(?:tabel|judul|status|di atas)\b/iu', $searchQuery)) {
             $botResponseText = 'Kalau judul dan tabel SPMB menampilkan status yang berbeda, jadwal aktifnya perlu dikonfirmasi. Silakan tanyakan ke panitia lewat WhatsApp sekolah.';
             $topic = 'spmb';
-        } elseif (preg_match('/\b(?:alamat|address|lokasi|location|kota|g?maps|google\s+maps|whats[ .-]?app|wa|e-?mail|kontak|contact(?:\s+person)?|cp|narahubung|humas|telepon|telp|hp|phone|call\s+center|customer\s+service)(?:nya)?\b/iu', $searchQuery)
+        } elseif (preg_match('/\b(?:alamat|address|lokasi|location|(?:di\s+)?kota\s+mana|g?maps|google\s+maps|whats[ .-]?app|wa|e-?mail|kontak|contact(?:\s+person)?|cp|narahubung|humas|telepon|telp|(?:no\.?|nomor)\s+hp|phone|call\s+center|customer\s+service)(?:nya)?\b/iu', $searchQuery)
             && ! preg_match('/\b(?:spp|nominal|biaya|gelombang|syarat|berkas|pas\s*foto)(?:nya)?\b/iu', $searchQuery)) {
             [$botResponseText, $tokensUsed] = $this->answerContactQuestion($sanitizedText);
             $topic = 'kontak';
@@ -207,9 +216,11 @@ class ChatbotService
             $isAnswered = true;
         } elseif ($this->isPublicationQuestion($searchQuery)) {
             $topic = 'berita';
-            [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText);
+            $recentHistory = $this->recentHistory($session, $userMessage->message_id);
+            [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText, $recentHistory);
             $isAnswered = $publications->isNotEmpty();
-        } elseif (! $this->isSchoolTopic($searchQuery)
+        } elseif ($inheritedTopic === null
+            && ! $this->isSchoolTopic($searchQuery)
             && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)(?:nya)?\b/iu', $searchQuery)) {
             // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
             $botResponseText = 'Maaf, saya belum bisa membantu pertanyaan di luar informasi SMA Widya Darma. Kalau mau tanya soal pendaftaran (SPMB), profil, ekstrakurikuler, atau kegiatan sekolah, silakan tulis di sini ya.';
@@ -239,25 +250,14 @@ class ChatbotService
             } else {
                 // 6. Konteks ditemukan: gabungkan kedua sumber yang tersedia dan minta Gemini menghasilkan jawaban natural
                 $kbId = $matchedKnowledge?->kb_id;
-                $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic']);
+                $topic = $websiteMatch['official_fallback'] ? $websiteMatch['topic'] : ($matchedKnowledge?->category ?? $websiteMatch['topic'] ?? $inheritedTopic);
                 $context = $this->buildCombinedContext(
                     $websiteMatch['official_fallback'] ? null : $matchedKnowledgeItems,
                     $websiteMatch['context'],
                 );
 
                 // Ambil hingga 4 pesan sebelumnya untuk multi-turn context
-                $recentHistory = ChatMessage::where('session_id', $session->session_id)
-                    ->where('message_id', '!=', $userMessage->message_id)
-                    ->orderBy('message_id', 'desc')
-                    ->take(4)
-                    ->get()
-                    ->reverse()
-                    ->map(fn (ChatMessage $msg) => [
-                        'role' => $msg->sender === 'user' ? 'user' : 'model',
-                        'message' => $msg->message,
-                    ])
-                    ->values()
-                    ->toArray();
+                $recentHistory = $this->recentHistory($session, $userMessage->message_id);
 
                 $question = str_starts_with($searchQuery, 'SPMB ') ? $searchQuery : $sanitizedText;
                 $geminiResult = $this->geminiService->generateAnswer($question, $context, $recentHistory);
@@ -313,9 +313,9 @@ class ChatbotService
         $email = "Email sekolah: {$contact['email']}.";
         $whatsapp = "WhatsApp resmi sekolah: {$contact['whatsapp']}.";
         $facts = array_filter([
-            preg_match('/\b(?:alamat|address|lokasi|location|kota|di mana|dimana|g?maps|google\s+maps)(?:nya)?\b/iu', $question) ? $address : null,
+            preg_match('/\b(?:alamat|address|lokasi|location|(?:di\s+)?kota\s+mana|di mana|dimana|g?maps|google\s+maps)(?:nya)?\b/iu', $question) ? $address : null,
             preg_match('/\be-?mail(?:nya)?\b/iu', $question) ? $email : null,
-            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp|hp|phone|contact(?:\s+person)?|cp|narahubung|humas|call\s+center|customer\s+service)(?:nya)?\b/iu', $question) ? $whatsapp : null,
+            preg_match('/\b(?:wa|whats[ .-]?app|telepon|telp|(?:no\.?|nomor)\s+hp|phone|contact(?:\s+person)?|cp|narahubung|humas|call\s+center|customer\s+service)(?:nya)?\b/iu', $question) ? $whatsapp : null,
         ]);
         $facts = $facts ?: [$whatsapp];
         $fallback = implode(' ', $facts);
@@ -334,8 +334,46 @@ class ChatbotService
             && preg_match('/\b(?:jalur prestasi|spmb|ppdb|syarat pendaftaran|beasiswa)\b/iu', $question) !== 1;
     }
 
-    /** @return array{string, Collection<int, News>, int} */
-    private function answerPublicationQuestion(string $question): array
+    /**
+     * Mengambil hingga 4 pesan terakhir dalam sesi untuk konteks percakapan multi-turn.
+     *
+     * @return array<int, array{role: string, message: string}>
+     */
+    private function recentHistory(ChatSession $session, int $excludeMessageId): array
+    {
+        return ChatMessage::where('session_id', $session->session_id)
+            ->where('message_id', '!=', $excludeMessageId)
+            ->orderBy('message_id', 'desc')
+            ->take(4)
+            ->get()
+            ->reverse()
+            ->map(fn (ChatMessage $msg) => [
+                'role' => $msg->sender === 'user' ? 'user' : 'model',
+                'message' => $msg->message,
+            ])
+            ->values()
+            ->toArray();
+    }
+
+    /**
+     * Memeriksa apakah pertanyaan singkat merupakan kelanjutan dari topik percakapan sebelumnya.
+     */
+    protected function isContextualFollowUp(string $query): bool
+    {
+        $trimmed = trim($query);
+        if ($trimmed === '' || mb_strlen($trimmed) > 100) {
+            return false;
+        }
+
+        return preg_match('/^(?:terus|lalu|kalau|kalo|dan)\b.{0,65}\b(?:foto\w*|latar\w*|berkas\w*|syarat\w*)\b/iu', $trimmed) === 1
+            || preg_match('/\b(?:lebih\s+detail|detailnya|rinciannya|jelaskan\s+(?:lebih|lagi)|jelasin\s+(?:lebih|lagi)|maksudnya|contohnya|ada\s+lagi|apa\s+lagi|selain\s+itu|yang\s+tadi|yang\s+itu|soal\s+itu|terus\s+gimana|lalu\s+gimana|bagaimana\s+caranya|gimana\s+caranya|caranya\s+gimana|hari\s+apa|jam\s+berapa|kapan\s+(?:aja|saja|latihannya)|siapa\s+pembinanya|berapa\s+kuotanya|(?:di\s*mana)\s+tempatnya)\b/iu', $trimmed) === 1;
+    }
+
+    /**
+     * @param  array<int, array{role: string, message: string}>  $recentHistory
+     * @return array{string, Collection<int, News>, int}
+     */
+    private function answerPublicationQuestion(string $question, array $recentHistory = []): array
     {
         $catalog = News::published()->orderByDesc('published_at')->orderByDesc('created_at')
             ->orderByDesc('news_id')->limit(40)->get()->keyBy('news_id');
@@ -354,9 +392,14 @@ class ChatbotService
         $result = $this->geminiService->generateAnswer(
             $question,
             $this->buildCombinedContext(null, "Katalog publikasi resmi Galeri Kegiatan:\n".$entries),
+            $recentHistory,
             selectPublications: true,
         );
-        $response = $result['success'] ? json_decode($result['text'], true) : null;
+        if (! $result['success']) {
+            return ['Mohon maaf, layanan asisten sedang mengalami gangguan sementara. Silakan coba lagi beberapa saat atau lihat langsung halaman Galeri Kegiatan.', new Collection, 0];
+        }
+
+        $response = json_decode($result['text'], true);
         $ids = $response['publication_ids'] ?? null;
         $answer = $response['answer'] ?? null;
         if (! is_string($answer) || trim($answer) === '' || ! is_array($ids) || ! array_is_list($ids)
@@ -578,7 +621,7 @@ class ChatbotService
      */
     protected function isGeneralAskOpener(string $query): bool
     {
-        return preg_match('/^(?:(?:hai+|halo+|permisi|min|admin|kak)[,\s]+)*(?:(?:kak|min|admin)[,\s]+)?(?:boleh|mau|ingin)\s+tanya(?:\s+(?:dong|gak|ga|ya|nih|sebentar|dulu))*[\p{P}\s]*$/iu', trim($query)) === 1
+        return preg_match('/^(?:(?:hai+|halo+|permisi|min|admin|kak)[,\s]+)*(?:(?:kak|min|admin)[,\s]+)?(?:(?:saya|aku)\s+)?(?:boleh|mau|ingin)\s+tanya(?:\s+(?:dong|gak|ga|ya|nih|sebentar|dulu))*[\p{P}\s]*$/iu', trim($query)) === 1
             || preg_match('/^(?:permisi[,\s]+)?ada\s+yang\s+(?:mau|ingin)\s+(?:saya|aku)\s+tanyakan[\p{P}\s]*$/iu', trim($query)) === 1;
     }
 
@@ -623,7 +666,7 @@ class ChatbotService
     {
         $cleaned = trim($query);
 
-        return preg_match('/^(?:kamu\s+siapa|siapa\s+kamu|ini\s+(?:bot|ai)(?:\s+ya|\s+bukan)?|apa\s+itu\s+tanya\s+ai)[\p{P}\s]*$/iu', $cleaned) === 1
+        return preg_match('/^(?:kamu\s+(?:ini\s+)?siapa|siapa\s+kamu|ini\s+(?:bot|ai)(?:\s+ya|\s+bukan)?|apa\s+itu\s+tanya\s+ai|tanya\s+ai\s+itu\s+apa)[\p{P}\s]*$/iu', $cleaned) === 1
             || preg_match('/\b(?:bisa\s+bantu\s+apa|bisa\s+tanya\s+apa|fitur\s+apa|menu\s+apa|apa\s+yang\s+bisa\s+kamu\s+bantu)\b/iu', $cleaned) === 1;
     }
 
@@ -912,7 +955,11 @@ class ChatbotService
     protected function containsAny(string $text, array $triggers): bool
     {
         foreach ($triggers as $trigger) {
-            if (str_contains($text, $trigger)) {
+            if (mb_strlen($trigger) <= 3) {
+                if (preg_match('/\b'.preg_quote($trigger, '/').'(?:nya)?\b/iu', $text) === 1) {
+                    return true;
+                }
+            } elseif (str_contains($text, $trigger)) {
                 return true;
             }
         }
