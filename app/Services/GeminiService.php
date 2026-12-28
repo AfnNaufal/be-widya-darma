@@ -81,7 +81,7 @@ TEXT;
         // Masukkan beberapa riwayat chat sebelumnya jika ada (multi-turn)
         foreach ($chatHistory as $history) {
             $role = ($history['role'] === 'bot' || $history['role'] === 'model') ? 'model' : 'user';
-            $historyText = htmlspecialchars($history['message'], ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $historyText = $this->escapeXmlTags($history['message']);
             $contents[] = [
                 'role' => $role,
                 'parts' => [
@@ -90,8 +90,8 @@ TEXT;
             ];
         }
 
-        $contextText = htmlspecialchars($context, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $questionText = htmlspecialchars($question, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $contextText = $this->escapeXmlTags($context);
+        $questionText = $this->escapeXmlTags($question);
         $userPrompt = "<context>\n{$contextText}\n</context>\n\n<user_input>\n{$questionText}\n</user_input>";
 
         $contents[] = [
@@ -214,5 +214,13 @@ TEXT;
                 'error' => 'Gemini request failed',
             ];
         }
+    }
+
+    /**
+     * Meng-escape hanya karakter < dan > agar batas tag XML tetap aman tanpa mengubah & menjadi &amp;.
+     */
+    protected function escapeXmlTags(string $text): string
+    {
+        return str_replace(['<', '>'], ['&lt;', '&gt;'], $text);
     }
 }
