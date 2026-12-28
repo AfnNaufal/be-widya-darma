@@ -7,12 +7,17 @@ use App\Models\KnowledgeBase;
 use App\Models\News;
 use App\Models\Teacher;
 use App\Services\ChatbotService;
+use App\Services\GeminiService;
+use App\Services\ImageUploadService;
+use App\Services\SiteContentService;
 use App\Services\SpmbStatusService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Mockery\MockInterface;
 use Tests\TestCase;
 
 class SiteContentFeatureTest extends TestCase
@@ -528,6 +533,100 @@ class SiteContentFeatureTest extends TestCase
             ->assertJsonPath('data.galleries.1.collage_order', 4);
         $this->assertSame('Judul baru', News::findOrFail($news->getKey())->title);
         $disk->assertExists('gallery/awal.webp');
+    }
+
+    public function test_upload_rejects_oversized_base64_image_on_upload_and_crud_endpoints(): void
+    {
+        $this->authenticateAdmin();
+        Storage::fake('public');
+        $oversized = 'data:image/png;base64,'.str_repeat('A', ImageUploadService::MAX_BASE64_LENGTH);
+
+        $this->postJson('/api/admin/upload', [
+            'folder' => 'content',
+            'image' => $oversized,
+        ])->assertUnprocessable()->assertJsonPath('message', 'Ukuran gambar maksimal 5 MB.');
+
+        $this->postJson('/api/admin/teachers', [
+            'name' => 'Guru Uji',
+            'image' => $oversized,
+        ])->assertUnprocessable()->assertJsonValidationErrors('image');
+    }
+
+    public function test_page_visit_deduplicates_recent_visits_and_applies_rate_limit(): void
+    {
+        $this->freezeTime();
+        $payload = ['page_path' => '/profil', 'visitor_id' => 'visitor-dedup'];
+
+        $this->postJson('/api/visits', $payload)->assertCreated();
+        $this->postJson('/api/visits', $payload)->assertOk();
+        $this->assertDatabaseCount('page_visits', 1);
+
+        $this->travel(6)->minutes();
+        $this->postJson('/api/visits', $payload)->assertCreated();
+        $this->assertDatabaseCount('page_visits', 2);
+
+        for ($i = 0; $i < 59; $i++) {
+            $this->postJson('/api/visits', $payload)->assertOk();
+        }
+
+        $this->postJson('/api/visits', $payload)->assertTooManyRequests();
+    }
+
+    public function test_admin_login_escapes_sql_like_wildcards_in_username(): void
+    {
+        Admin::create([
+            'name' => 'Admin Valid',
+            'email' => 'admin@widyadarma.sch.id',
+            'password' => Hash::make('password123'),
+        ]);
+
+        $this->postJson('/api/admin/login', [
+            'username' => '%',
+            'password' => 'password123',
+        ])->assertUnauthorized();
+
+        $this->postJson('/api/admin/login', [
+            'username' => 'admin',
+            'password' => 'password123',
+        ])->assertOk();
+    }
+
+    public function test_profile_updates_sync_to_site_content_and_chatbot_answers(): void
+    {
+        $this->authenticateAdmin();
+
+        $this->putJson('/api/admin/profile', [
+            'school_name' => 'SMA Widya Darma Surabaya',
+            'address' => 'Jl. Baru Pendidikan No. 99, Surabaya',
+            'phone' => '08111222333',
+            'email' => 'halo@widyadarma.sch.id',
+            'vision' => 'Visi terbaru dari profil',
+            'mission' => "1. Misi pertama terbaru.\n2. Misi kedua terbaru.",
+        ])->assertCreated();
+
+        $contact = app(SiteContentService::class)->schoolContact();
+        $this->assertSame('Jl. Baru Pendidikan No. 99, Surabaya', $contact['address']);
+        $this->assertSame('08111222333', $contact['whatsapp']);
+        $this->assertSame('halo@widyadarma.sch.id', $contact['email']);
+
+        $profileData = $this->getJson('/api/site-content?include_profile=1')->assertOk()->json('data');
+        $this->assertSame('Visi terbaru dari profil', $profileData['profile.vision.quote']);
+        $this->assertSame('Misi pertama terbaru.', $profileData['profile.mission.points'][0]['description']);
+        $this->assertSame('Misi kedua terbaru.', $profileData['profile.mission.points'][1]['description']);
+
+        $this->mock(GeminiService::class, fn (MockInterface $mock) => $mock->shouldReceive('generateAnswer')
+            ->once()->andReturn(['success' => false, 'tokens_used' => 0]));
+        $token = $this->postJson('/api/chat/session')->assertCreated()->json('data.token');
+        $headers = ['Authorization' => 'Bearer '.$token];
+
+        $this->postJson('/api/chat/send', ['message' => 'Apa alamat, email dan WA sekolah?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.bot_response', 'Alamat sekolah: Jl. Baru Pendidikan No. 99, Surabaya. Email sekolah: halo@widyadarma.sch.id. WhatsApp resmi sekolah: 08111222333.');
+
+        $missionReply = $this->postJson('/api/chat/send', ['message' => 'Apa misi sekolah?'], $headers)
+            ->assertOk()->json('data.bot_response');
+        $this->assertStringContainsString('Misi pertama terbaru.', $missionReply);
+        $this->assertStringContainsString('Misi kedua terbaru.', $missionReply);
     }
 
     private function authenticateAdmin(): Admin

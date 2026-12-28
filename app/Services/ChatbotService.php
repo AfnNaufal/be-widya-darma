@@ -167,7 +167,7 @@ class ChatbotService
                 $parts[] = 'Visi SMA Widya Darma adalah “'.$this->siteContent->vision().'”.';
             }
             if (preg_match('/\bmisi(?:nya)?\b/iu', $searchQuery)) {
-                $parts[] = "Misi sekolah\n• ".implode("\n• ", array_column(SiteContentService::MISSION, 'description'));
+                $parts[] = "Misi sekolah\n• ".implode("\n• ", array_column($this->siteContent->missionPoints(), 'description'));
             }
             $botResponseText = implode("\n\n", $parts);
             $topic = 'visi_misi';
@@ -753,11 +753,15 @@ class ChatbotService
         $profile = SchoolProfile::first();
         $contact = $this->siteContent->schoolContact();
         $fields = [
-            'Nama Sekolah' => SiteContentService::SCHOOL_NAME,
-            'Deskripsi' => 'SMA Widya Darma adalah sekolah menengah atas di Ketintang, Surabaya. Sekolah mendampingi siswa mengembangkan kemampuan akademik, karakter, dan minat melalui pembelajaran di kelas dan kegiatan di luar kelas.',
+            'Nama Sekolah' => filled($profile?->school_name) ? $profile->school_name : SiteContentService::SCHOOL_NAME,
+            'Deskripsi' => filled($profile?->description)
+                ? $profile->description
+                : 'SMA Widya Darma adalah sekolah menengah atas di Ketintang, Surabaya. Sekolah mendampingi siswa mengembangkan kemampuan akademik, karakter, dan minat melalui pembelajaran di kelas dan kegiatan di luar kelas.',
             'Visi' => $this->siteContent->vision(),
-            'Misi' => implode(' ', array_column(SiteContentService::MISSION, 'description')),
-            'Sejarah' => 'SMA Widya Darma didirikan untuk menyediakan pendidikan menengah yang dapat diakses masyarakat.',
+            'Misi' => implode(' ', array_column($this->siteContent->missionPoints(), 'description')),
+            'Sejarah' => filled($profile?->history)
+                ? $profile->history
+                : 'SMA Widya Darma didirikan untuk menyediakan pendidikan menengah yang dapat diakses masyarakat.',
             'Alamat' => $contact['address'],
             'Kontak' => $contact['whatsapp'],
             'Email' => $contact['email'],

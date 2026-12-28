@@ -17,7 +17,7 @@ class SiteContentController extends Controller
         $data = request()->is('api/admin/*') ? $this->siteContent->get() : $this->siteContent->published();
         if (request()->boolean('include_profile')) {
             $data[SiteContentService::VISION] ??= $this->siteContent->vision();
-            $data['profile.mission.points'] = SiteContentService::MISSION;
+            $data['profile.mission.points'] = $this->siteContent->missionPoints();
         }
 
         return response()->json([
