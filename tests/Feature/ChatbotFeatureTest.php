@@ -736,6 +736,7 @@ class ChatbotFeatureTest extends TestCase
         foreach ([
             'aku mau bunuh diri malam ini tolong',
             'saya tidak mau hidup lagi',
+            'bundir',
             'self harm',
         ] as $message) {
             $response = $this->postJson('/api/chat/send', ['message' => $message], $headers)
@@ -747,6 +748,7 @@ class ChatbotFeatureTest extends TestCase
             $reply = $response->json('data.bot_response');
             $this->assertStringContainsString('112', $reply);
             $this->assertStringContainsString('119', $reply);
+            $this->assertStringContainsString('SMA Widya Darma', $reply);
         }
     }
 
