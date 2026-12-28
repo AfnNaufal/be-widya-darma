@@ -19,28 +19,38 @@ class KnowledgeBaseSeeder extends Seeder
         $knowledges = [
             [
                 'category' => 'profil',
-                'title' => 'Profil Singkat dan Lokasi SMA Widya Darma',
-                'content' => 'SMA Widya Darma adalah institusi pendidikan menengah atas yang berkomitmen mencetak generasi cerdas, berkarakter, dan berdaya saing tinggi. Informasi lebih lanjut dan alamat dapat dilihat pada profil resmi sekolah.',
+                'title' => 'Profil, Akreditasi, dan Jumlah Siswa SMA Widya Darma',
+                'content' => 'SMA Widya Darma beralamat di Jl. Ketintang No. 147-151, Surabaya. Sekolah memiliki Akreditasi B dengan sekitar 140 siswa aktif, menerapkan Kurikulum Merdeka, dan mengusung program EPIC School.',
+            ],
+            [
+                'category' => 'fasilitas',
+                'title' => 'Fasilitas SMA Widya Darma',
+                'content' => 'Fasilitas SMA Widya Darma meliputi masjid/musholla, ruang kelas yang dilengkapi AC dan Wi-Fi, laboratorium komputer, perpustakaan, serta lapangan olahraga.',
+            ],
+            [
+                'category' => 'program',
+                'title' => 'Kurikulum Merdeka dan Program EPIC School',
+                'content' => 'SMA Widya Darma menerapkan Kurikulum Merdeka dan menjalankan program unggulan EPIC School untuk mengembangkan kemampuan akademik, karakter, kreativitas, dan potensi siswa.',
             ],
             [
                 'category' => 'visi_misi',
                 'title' => 'Visi dan Misi SMA Widya Darma',
-                'content' => 'Visi SMA Widya Darma adalah mewujudkan peserta didik yang unggul dalam prestasi, berbudi pekerti luhur, dan berwawasan teknologi.',
+                'content' => 'Visi SMA Widya Darma adalah unggul dalam kepribadian optimal dalam intelektual.',
             ],
             [
                 'category' => 'spmb',
                 'title' => 'Informasi dan Persyaratan SPMB',
-                'content' => 'Pendaftaran SPMB SMA Widya Darma dibuka secara berkala. Persyaratan umum meliputi fotokopi ijazah/SKL SMP, kartu keluarga, akta kelahiran, dan pas foto terbaru. Silakan pantau menu SPMB di website kami.',
+                'content' => 'Pendaftaran SPMB SMA Widya Darma dibuka secara berkala. Formulir dapat diambil di kantor TU (jam layanan 07.00–14.00 WIB) atau diunduh melalui halaman SPMB website. Persyaratan umum meliputi fotokopi ijazah/SKL SMP, kartu keluarga, akta kelahiran, dan pas foto terbaru.',
             ],
             [
                 'category' => 'ekskul',
                 'title' => 'Ekstrakurikuler di SMA Widya Darma',
-                'content' => 'SMA Widya Darma menyediakan berbagai ekstrakurikuler untuk mengembangkan minat bakat siswa, seperti Pramuka, Paskibra, Futsal, Basket, Paduan Suara, Rohis, dan Seni Tari.',
+                'content' => 'SMA Widya Darma menyediakan beragam ekstrakurikuler sesuai minat dan bakat siswa, antara lain Karawitan, Tartil, PMR, Voli, Futsal, Pramuka, English Club, serta Seni Tari & Musik.',
             ],
             [
                 'category' => 'kontak',
                 'title' => 'Kontak Resmi SMA Widya Darma',
-                'content' => 'Untuk informasi lebih lengkap, Anda dapat menghubungi pihak sekolah melalui telepon atau email resmi yang tertera pada footer website, atau datang langsung ke ruang administrasi sekolah pada jam kerja.',
+                'content' => 'Untuk informasi lebih lengkap, Anda dapat menghubungi pihak sekolah melalui WhatsApp resmi 085921095353, email smawdsby@gmail.com, atau datang langsung ke Jl. Ketintang No. 147-151, Surabaya pada jam kerja 07.00–14.00 WIB.',
             ],
         ];
 

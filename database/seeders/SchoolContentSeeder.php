@@ -183,25 +183,53 @@ class SchoolContentSeeder extends Seeder
         // 4. Ekstrakurikuler
         $extracurriculars = [
             [
-                'name' => 'Pramuka Widya Darma',
+                'name' => 'Karawitan',
+                'description' => 'Pembinaan seni musik tradisional karawitan dan pelestarian budaya Nusantara.',
+                'coach_name' => 'Dra. Ratna Lestari, M.Si.',
+                'schedule' => 'Kamis, 15.00 - 17.00 WIB',
+                'image_url' => '/images/40.webp',
+            ],
+            [
+                'name' => 'Tartil',
+                'description' => 'Pembinaan membaca Al-Qur\'an secara tartil dan penguatan nilai religius siswa.',
+                'coach_name' => 'Drs. Budi Santoso, M.Pd.',
+                'schedule' => 'Selasa, 15.00 - 16.30 WIB',
+                'image_url' => '/images/48.webp',
+            ],
+            [
+                'name' => 'PMR',
+                'description' => 'Palang Merah Remaja yang membina keterampilan kepalangmerahan, P3K, dan kepedulian sosial.',
+                'coach_name' => 'Dra. Ratna Lestari, M.Si.',
+                'schedule' => 'Rabu, 15.00 - 17.00 WIB',
+                'image_url' => '/images/14.webp',
+            ],
+            [
+                'name' => 'Voli',
+                'description' => 'Latihan bola voli dan pengembangan sportivitas tim siswa SMA Widya Darma.',
+                'coach_name' => 'Ahmad Rifa\'i, M.Pd.',
+                'schedule' => 'Kamis, 15.30 - 17.30 WIB',
+                'image_url' => '/images/39.webp',
+            ],
+            [
+                'name' => 'Futsal',
+                'description' => 'Pengembangan bakat olahraga futsal, kerja sama tim, dan kebugaran fisik siswa.',
+                'coach_name' => 'Ahmad Rifa\'i, M.Pd.',
+                'schedule' => 'Rabu & Sabtu, 15.30 - 17.30 WIB',
+                'image_url' => '/images/39.webp',
+            ],
+            [
+                'name' => 'Pramuka',
                 'description' => 'Pembinaan kemandirian, kepemimpinan, dan kepedulian lingkungan melalui kegiatan kepramukaan aktif.',
                 'coach_name' => 'Drs. Budi Santoso, M.Pd.',
                 'schedule' => 'Jumat, 15.00 - 17.00 WIB',
                 'image_url' => '/images/48.webp',
             ],
             [
-                'name' => 'Futsal & Bola Basket',
-                'description' => 'Pengembangan bakat olahraga tim, kebugaran fisik, dan sportivitas dalam kejuaraan pelajar antar-sekolah.',
-                'coach_name' => 'Ahmad Rifa\'i, M.Pd.',
-                'schedule' => 'Rabu & Sabtu, 15.30 - 17.30 WIB',
-                'image_url' => '/images/39.webp',
-            ],
-            [
-                'name' => 'Seni Tari & Musik Modern',
-                'description' => 'Wadah ekspresi seni budaya nusantara, paduan suara, dan ansambel musik siswa SMA Widya Darma.',
-                'coach_name' => 'Dra. Ratna Lestari, M.Si.',
-                'schedule' => 'Kamis, 15.00 - 17.00 WIB',
-                'image_url' => '/images/40.webp',
+                'name' => 'English Club',
+                'description' => 'Wadah peningkatan kemampuan berbicara, menulis, dan komunikasi bahasa Inggris siswa.',
+                'coach_name' => 'Karina Fitriwulandari Ilham, S.Kom., M.Kom.',
+                'schedule' => 'Selasa, 15.00 - 16.30 WIB',
+                'image_url' => '/images/33.webp',
             ],
         ];
 

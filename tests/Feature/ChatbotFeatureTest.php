@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Admin;
 use App\Models\ChatSession;
+use App\Models\Extracurricular;
 use App\Models\KnowledgeBase;
 use App\Models\News;
 use App\Models\Program;
@@ -1256,6 +1257,125 @@ class ChatbotFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.topic', 'ekskul')
             ->assertJsonPath('data.is_answered', true);
+    }
+
+    public function test_search_runs_before_out_of_scope_and_formats_spmb_guide_cleanly(): void
+    {
+        $admin = Admin::create(['name' => 'Admin eval', 'email' => 'eval@example.test', 'password' => Str::random(36)]);
+        Teacher::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Rina Fisika',
+            'role' => 'Guru Mapel',
+            'subject' => 'Fisika',
+            'nip' => '199001012015012001',
+            'email' => 'private@example.test',
+            'sort_order' => 1,
+        ]);
+        Extracurricular::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Karawitan',
+            'description' => 'Seni musik tradisional Nusantara.',
+        ]);
+        Extracurricular::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'English Club',
+            'description' => 'Klub bahasa Inggris siswa.',
+        ]);
+        News::create([
+            'admin_id' => $admin->admin_id,
+            'title' => 'Pentas Seni 2026',
+            'slug' => 'pentas-seni-2026',
+            'category' => 'Karya',
+            'content' => 'Kegiatan pentas seni tahunan siswa.',
+            'status' => 'Terbit',
+            'published_at' => now()->subDay(),
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'siapa yang ngajar fisika?'
+                    && str_contains($ctx, 'Rina Fisika')
+                    && str_contains($ctx, 'Mapel: Fisika')
+                    && ! str_contains($ctx, '199001012015012001')
+                    && ! str_contains($ctx, 'private@example.test'))
+                ->andReturn(['success' => true, 'text' => 'Guru fisika adalah Rina Fisika.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'ada english club?'
+                    && str_contains($ctx, 'English Club'))
+                ->andReturn(['success' => true, 'text' => 'Ya, ada English Club.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'ada ekskul karawitan ga?'
+                    && str_contains($ctx, 'Karawitan'))
+                ->andReturn(['success' => true, 'text' => 'Ya, tersedia ekskul Karawitan.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'ada pentas seni?'
+                    && str_contains($ctx, 'Pentas Seni 2026'))
+                ->andReturn(['success' => true, 'text' => 'Ada kegiatan Pentas Seni 2026.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'dokumen apa yang harus disiapkan?'
+                    && str_contains($ctx, 'surat keterangan lulus'))
+                ->andReturn(['success' => true, 'text' => 'Siapkan fotokopi ijazah/SKL dan dokumen pendukung.', 'tokens_used' => 20, 'error' => null]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        foreach ([
+            'siapa yang ngajar fisika?',
+            'ada english club?',
+            'ada ekskul karawitan ga?',
+            'ada pentas seni?',
+            'dokumen apa yang harus disiapkan?',
+        ] as $question) {
+            $this->postJson('/api/chat/send', ['message' => $question], $headers)
+                ->assertOk()
+                ->assertJsonPath('data.is_answered', true);
+        }
+
+        // Empty CMS SPMB status returns official confirmation notice (not out_of_scope)
+        $yearReply = $this->postJson('/api/chat/send', ['message' => 'tahun ajaran berapa yang lagi dibuka?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'spmb')
+            ->assertJsonPath('data.is_answered', true)
+            ->json('data.bot_response');
+        $this->assertStringContainsString('perlu dikonfirmasi', $yearReply);
+
+        // Clean formatted SPMB guide fallback (not raw key-value prefix)
+        DB::table('site_content')->insert([
+            'key' => SiteContentService::SPMB_STATUS,
+            'value' => json_encode('Pendaftaran ditutup', JSON_THROW_ON_ERROR),
+        ]);
+        app(SiteContentService::class)->clearCache();
+
+        $guideReply = $this->postJson('/api/chat/send', ['message' => 'gimana alur pendaftarannya?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'spmb')
+            ->json('data.bot_response');
+
+        $this->assertStringNotContainsString('Informasi SPMB resmi dari website:', $guideReply);
+        $this->assertStringContainsString('Jadwal pendaftaran masih perlu dikonfirmasi', $guideReply);
+        $this->assertStringContainsString('Alur pendaftaran:', $guideReply);
+        $this->assertStringContainsString('1. Ambil Formulir:', $guideReply);
+        $this->assertStringContainsString('07.00–14.00 WIB', $guideReply);
+
+        $formReply = $this->postJson('/api/chat/send', ['message' => 'ambil formulirnya di mana?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'spmb')
+            ->json('data.bot_response');
+        $this->assertStringContainsString('kantor TU atau unduh', $formReply);
+
+        $this->postJson('/api/chat/send', ['message' => 'cara buat dalgona'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'out_of_scope')
+            ->assertJsonPath('data.tokens_used', 0);
     }
 
     public function test_live_gemini_call_when_api_key_is_present(): void

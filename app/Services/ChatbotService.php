@@ -45,19 +45,21 @@ class ChatbotService
         'jurusan', 'ipa', 'ips', 'bahasa', 'kurikulum', 'merdeka', 'kelas', 'pelajaran',
         'jam masuk', 'jam pulang', 'jam belajar', 'jam sekolah', 'jam operasional', 'tata usaha',
         'wakasek', 'wakil kepala', 'seragam', 'tata tertib', 'peraturan',
-        'guru', 'pengajar', 'pendidik', 'prestasi', 'lulusan', 'alumni', 'program',
+        'guru', 'pengajar', 'pendidik', 'mengajar', 'ngajar', 'prestasi', 'lulusan', 'alumni', 'program',
         // SPMB / PPDB
         'spmb', 'ppdb', 'daftar', 'mendaftar', 'pendaftaran', 'syarat', 'persyaratan', 'requirements', 'biaya', 'fee', 'tuition',
         'cara masuk', 'syarat masuk', 'mau masuk', 'ingin masuk', 'masuk sma', 'masuk sekolah',
+        'dokumen', 'tahun ajaran', 'epic', 'epic school',
         'spp', 'uang', 'formulir', 'jadwal', 'schedule', 'gelombang', 'kuota', 'seleksi',
         'tes masuk', 'tes seleksi', 'tes peminatan', 'ujian masuk', 'ujian',
         'beasiswa', 'potongan', 'murid', 'murid baru', 'siswa', 'siswa baru',
         'staf', 'wali kelas', 'tenaga pendidik', 'teacher', 'principal', 'registration', 'admission',
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'extracurricular', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
-        'voli', 'musik', 'tari', 'pmr', 'rohis', 'pembina', 'fasilitas', 'lab', 'laboratorium',
+        'voli', 'musik', 'tari', 'pmr', 'rohis', 'karawitan', 'tartil', 'english club', 'pentas seni',
+        'pembina', 'fasilitas', 'lab', 'laboratorium',
         'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan',
-        'aula', 'uks', 'bk', 'guru bk', 'bimbingan konseling', 'konseling', 'parkir', 'wifi', 'kegiatan',
+        'aula', 'uks', 'bk', 'guru bk', 'bimbingan konseling', 'konseling', 'parkir', 'wifi', 'ac', 'kegiatan',
         // Berita & Pengumuman
         'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
@@ -224,32 +226,35 @@ class ChatbotService
             $recentHistory = $this->recentHistory($session, $userMessage->message_id);
             [$botResponseText, $publications, $tokensUsed] = $this->answerPublicationQuestion($sanitizedText, $recentHistory);
             $isAnswered = $publications->isNotEmpty();
-        } elseif ($inheritedTopic === null
-            && ! $this->isSchoolTopic($searchQuery)
-            && ! preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen pendaftaran|kantor tu)(?:nya)?\b/iu', $searchQuery)) {
-            // 4. Rule-based: jika di luar topik sekolah, tolak secara santun tanpa memanggil Gemini API
-            $botResponseText = 'Maaf, saya belum bisa membantu pertanyaan di luar informasi SMA Widya Darma. Kalau mau tanya soal pendaftaran (SPMB), profil, ekstrakurikuler, atau kegiatan sekolah, silakan tulis di sini ya.';
-            $topic = 'out_of_scope';
-            $isAnswered = false;
-            $tokensUsed = 0;
         } else {
-            // 5. Cari informasi relevan dari 2 sumber: Knowledge Base resmi & Konten Website Sekolah
+            // 4. Cari informasi relevan lebih dulu di 2 sumber (0 token Gemini) sebelum menolak sebagai di luar topik
             $matchedKnowledgeItems = $this->searchKnowledgeBases($searchQuery, 3);
             $matchedKnowledge = $matchedKnowledgeItems->first();
             $websiteMatch = $this->searchWebsiteContent($searchQuery);
             $spmbNeedsConfirmation = $websiteMatch['topic'] === 'spmb'
                 && str_contains($websiteMatch['official_fallback'] ?? '', self::SPMB_UNCONFIRMED);
             $asksAboutStatus = preg_match('/\b(?:jadwal|gelombang|status|buka|dibuka|tutup|ditutup|kapan|masih|sekarang)(?:nya)?\b/iu', $searchQuery);
-            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran)(?:nya)?\b/iu', $searchQuery);
+            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran|formulir|ambil formulir)(?:nya)?\b/iu', $searchQuery);
 
             if ($spmbNeedsConfirmation && ($asksAboutStatus || $asksForGuide)) {
-                $botResponseText = $asksForGuide ? $websiteMatch['official_fallback'] : self::SPMB_UNCONFIRMED;
+                $botResponseText = $asksForGuide
+                    ? $this->formatSpmbOfficialReply($websiteMatch['official_fallback'])
+                    : self::SPMB_UNCONFIRMED;
                 $topic = 'spmb';
                 $isAnswered = true;
             } elseif ($matchedKnowledgeItems->isEmpty() && $websiteMatch['context'] === '') {
-                // Sesuai SDD: Jika tidak ada data di kedua sumber, jangan panggil Gemini (hemat token & hindari halusinasi)
-                $botResponseText = 'Maaf, saya belum menemukan informasi resmi mengenai hal tersebut di data sekolah. Untuk memastikan, kamu bisa menghubungi pihak sekolah lewat halaman Kontak.';
-                $topic = 'unknown';
+                $isSchool = $inheritedTopic !== null
+                    || $this->isSchoolTopic($searchQuery)
+                    || preg_match('/\b(?:ijazah|skl|surat keterangan lulus|pas\s*foto|berkas|dokumen|tahun ajaran|kantor tu)(?:nya)?\b/iu', $searchQuery) === 1;
+
+                // 5. Sesuai SDD: Jika tidak ada data di kedua sumber, jangan panggil Gemini (hemat token & hindari halusinasi)
+                if ($isSchool) {
+                    $botResponseText = 'Maaf, saya belum menemukan informasi resmi mengenai hal tersebut di data sekolah. Untuk memastikan, kamu bisa menghubungi pihak sekolah lewat halaman Kontak.';
+                    $topic = 'unknown';
+                } else {
+                    $botResponseText = 'Maaf, saya belum bisa membantu pertanyaan di luar informasi SMA Widya Darma. Kalau mau tanya soal pendaftaran (SPMB), profil, ekstrakurikuler, atau kegiatan sekolah, silakan tulis di sini ya.';
+                    $topic = 'out_of_scope';
+                }
                 $isAnswered = false;
                 $tokensUsed = 0;
             } else {
@@ -523,6 +528,7 @@ class ChatbotService
             '/\bnomer(nya)?\b/iu' => 'nomor$1',
             '/\bpsb\b/iu' => 'spmb',
             '/\bnanya\b/iu' => 'tanya',
+            '/\bngajar\b/iu' => 'mengajar',
             '/\bberlokasi\b/iu' => 'lokasi',
             '/\bberalamat\b/iu' => 'alamat',
             '/\bberprestasi\b/iu' => 'prestasi',
@@ -999,7 +1005,8 @@ class ChatbotService
             'instagram', 'ig', 'youtube', 'yt', 'sosmed', 'media sosial', 'peta', 'maps',
         ];
 
-        if (! $this->containsAny($cleanQuery, $profileTriggers) && ! empty($keywords)) {
+        $hasSchoolEntity = $this->containsAny($cleanQuery, ['sma', 'widya', 'darma', 'sekolah']);
+        if (! $this->containsAny($cleanQuery, $profileTriggers) && (! empty($keywords) || ! $hasSchoolEntity)) {
             return null;
         }
 
@@ -1055,7 +1062,8 @@ class ChatbotService
             'cara masuk', 'syarat masuk', 'mau masuk', 'ingin masuk', 'masuk sma', 'masuk sekolah',
             'biaya', 'spp', 'uang', 'formulir', 'jadwal', 'gelombang', 'seleksi',
             'murid baru', 'siswa baru', 'beasiswa', 'ijazah', 'skl', 'surat keterangan lulus',
-            'pas foto', 'pasfoto', 'berkas', 'dokumen pendaftaran', 'kantor tu', 'tata usaha',
+            'pas foto', 'pasfoto', 'berkas', 'dokumen', 'dokumen pendaftaran', 'tahun ajaran',
+            'formulir', 'ambil formulir', 'kantor tu', 'tata usaha',
             'jam kerja', 'jam buka', 'jam operasional',
         ];
 
@@ -1065,7 +1073,7 @@ class ChatbotService
 
         $cms = $this->siteContent->published();
         $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
-        $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'serah', 'berkas', 'jam layanan', 'jam kerja', 'jam buka', 'jam operasional']);
+        $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'formulir', 'ambil', 'serah', 'berkas', 'jam layanan', 'jam kerja', 'jam buka', 'jam operasional']);
         $asksAboutSchedule = $this->containsAny($cleanQuery, ['jadwal', 'gelombang', 'status', 'buka', 'dibuka', 'tutup', 'ditutup', 'kapan', 'masih', 'sekarang']);
         if ($cms !== [] || $asksAboutDocuments || $asksAboutSteps || $asksAboutSchedule) {
             $status = $cms[SiteContentService::SPMB_STATUS] ?? null;
@@ -1113,7 +1121,7 @@ class ChatbotService
                 ], 'is_string'))])];
             }
             $steps = $cms['spmb.workflow.steps'] ?? [
-                (object) ['title' => 'Ambil Formulir', 'desc' => 'Isi formulir pendaftaran dengan lengkap.'],
+                (object) ['title' => 'Ambil Formulir', 'desc' => 'Ambil formulir di kantor TU atau unduh melalui halaman SPMB website, lalu isi dengan lengkap.'],
                 (object) ['title' => 'Siapkan Dokumen', 'desc' => 'Lengkapi dokumen pendaftaran.'],
                 (object) ['title' => 'Serahkan Berkas', 'desc' => 'Serahkan berkas ke kantor TU pada jam kerja 07.00–14.00 WIB.'],
                 (object) ['title' => 'Verifikasi dan Seleksi', 'desc' => 'Panitia memeriksa kelengkapan berkas dan menghubungi calon siswa jika perlu.'],
@@ -1151,15 +1159,54 @@ class ChatbotService
     }
 
     /**
+     * Merapikan fallback panduan SPMB menjadi teks yang enak dibaca (bukan format key-value mentah).
+     */
+    protected function formatSpmbOfficialReply(string $rawContext): string
+    {
+        $lines = preg_split('/\R+/u', trim($rawContext)) ?: [];
+        $infoLines = [];
+        $stepLines = [];
+        $stepNumber = 1;
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || $trimmed === 'Informasi SPMB resmi dari website:') {
+                continue;
+            }
+            if (str_starts_with($trimmed, 'Status pendaftaran: ')) {
+                $infoLines[] = substr($trimmed, strlen('Status pendaftaran: '));
+            } elseif (str_starts_with($trimmed, 'Langkah ')) {
+                $stepLines[] = $stepNumber++.'. '.substr($trimmed, strlen('Langkah '));
+            } elseif (str_starts_with($trimmed, 'Lihat halaman SPMB')) {
+                continue;
+            } else {
+                $infoLines[] = $trimmed;
+            }
+        }
+
+        $sections = [];
+        if ($infoLines !== []) {
+            $sections[] = implode("\n", $infoLines);
+        }
+        if ($stepLines !== []) {
+            $sections[] = "Alur pendaftaran:\n".implode("\n", $stepLines);
+        }
+        $sections[] = 'Untuk rincian lengkap, silakan cek halaman SPMB.';
+
+        return implode("\n\n", $sections);
+    }
+
+    /**
      * Mengambil konteks publik direktori guru & tenaga pendidik (tanpa data pribadi).
      *
      * @param  array<int, string>  $keywords
      */
     protected function fetchTeacherContext(string $cleanQuery, array $keywords): ?string
     {
-        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf', 'kepala sekolah', 'kepsek', 'teacher', 'principal'];
+        $teacherTriggers = ['guru', 'pengajar', 'mengajar', 'ngajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf', 'kepala sekolah', 'kepsek', 'teacher', 'principal'];
+        $isExplicit = $this->containsAny($cleanQuery, $teacherTriggers);
 
-        if (! $this->containsAny($cleanQuery, $teacherTriggers)) {
+        if (! $isExplicit && empty($keywords)) {
             return null;
         }
 
@@ -1170,11 +1217,15 @@ class ChatbotService
 
         $asksPrincipal = $this->containsAny($cleanQuery, ['kepala sekolah', 'kepsek', 'principal']);
         $ignoredWords = [
-            'guru', 'pengajar', 'pendidik', 'tenaga', 'wali', 'kelas', 'staf',
+            'guru', 'pengajar', 'mengajar', 'ngajar', 'pendidik', 'tenaga', 'wali', 'kelas', 'staf',
             'kepala', 'kepsek', 'teacher', 'principal', 'daftar', 'profil',
-            'nama', 'siapa', 'saja', 'berapa', 'jumlah', 'ada',
+            'nama', 'siapa', 'saja', 'berapa', 'jumlah', 'ada', 'yang', 'mapel', 'pelajaran', 'bidang',
         ];
         $specificKeywords = array_values(array_diff($keywords, $ignoredWords));
+
+        if (! $isExplicit && $specificKeywords === []) {
+            return null;
+        }
 
         $prioritized = new Collection;
         if ($asksPrincipal || $specificKeywords !== []) {
@@ -1185,24 +1236,30 @@ class ChatbotService
                     }
                     foreach ($specificKeywords as $word) {
                         $q->orWhereRaw('LOWER(name) LIKE ?', ["%{$word}%"])
-                            ->orWhereRaw('LOWER(role) LIKE ?', ["%{$word}%"]);
+                            ->orWhereRaw('LOWER(role) LIKE ?', ["%{$word}%"])
+                            ->orWhereRaw('LOWER(subject) LIKE ?', ["%{$word}%"])
+                            ->orWhereRaw('LOWER(bio) LIKE ?', ["%{$word}%"]);
                     }
                 })
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->limit(15)
-                ->get(['teacher_id', 'name', 'role', 'bio']);
+                ->get(['teacher_id', 'name', 'role', 'subject', 'bio']);
+        }
+
+        if (! $isExplicit && $prioritized->isEmpty()) {
+            return null;
         }
 
         $items = $prioritized;
-        if ($items->count() < 15) {
+        if ($isExplicit && $items->count() < 15) {
             $excludeIds = $items->pluck('teacher_id')->all();
             $fallback = Teacher::query()
                 ->when($excludeIds !== [], fn (Builder $q) => $q->whereNotIn('teacher_id', $excludeIds))
                 ->orderBy('sort_order')
                 ->orderBy('name')
                 ->limit(15 - $items->count())
-                ->get(['teacher_id', 'name', 'role', 'bio']);
+                ->get(['teacher_id', 'name', 'role', 'subject', 'bio']);
             $items = $items->concat($fallback);
         }
 
@@ -1211,6 +1268,7 @@ class ChatbotService
             $parts = array_filter([
                 $item->name,
                 $item->role ? "Peran: {$item->role}" : null,
+                $item->subject ? "Mapel: {$item->subject}" : null,
                 $item->bio ? Str::limit(trim(strip_tags($item->bio)), 120) : null,
             ]);
             $entries[] = '- '.implode(' | ', $parts);
