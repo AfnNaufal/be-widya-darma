@@ -231,6 +231,27 @@ class SchoolContentSeeder extends Seeder
                 'schedule' => 'Selasa, 15.00 - 16.30 WIB',
                 'image_url' => '/images/33.webp',
             ],
+            [
+                'name' => 'Music Club',
+                'description' => 'Wadah ekspresi seni musik, paduan suara, dan ansambel siswa SMA Widya Darma.',
+                'coach_name' => 'Dra. Ratna Lestari, M.Si.',
+                'schedule' => 'Kamis, 15.00 - 17.00 WIB',
+                'image_url' => '/images/40.webp',
+            ],
+            [
+                'name' => 'KIR Club',
+                'description' => 'Kelompok Ilmiah Remaja yang membina minat riset, penulisan karya ilmiah, dan eksperimen sains siswa.',
+                'coach_name' => 'Yasinta Romadhona, S.Kom., M.Kom.',
+                'schedule' => 'Rabu, 15.00 - 16.30 WIB',
+                'image_url' => '/images/33.webp',
+            ],
+            [
+                'name' => 'Suporter',
+                'description' => 'Wadah kebersamaan dan kreativitas siswa untuk mendukung tim sekolah dalam berbagai kejuaraan dan kegiatan.',
+                'coach_name' => 'Ahmad Rifa\'i, M.Pd.',
+                'schedule' => 'Sabtu, 14.00 - 16.00 WIB',
+                'image_url' => '/images/39.webp',
+            ],
         ];
 
         foreach ($extracurriculars as $ekskul) {

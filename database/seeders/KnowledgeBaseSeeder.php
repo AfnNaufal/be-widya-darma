@@ -25,7 +25,7 @@ class KnowledgeBaseSeeder extends Seeder
             [
                 'category' => 'fasilitas',
                 'title' => 'Fasilitas SMA Widya Darma',
-                'content' => 'Fasilitas SMA Widya Darma meliputi masjid/musholla, ruang kelas yang dilengkapi AC dan Wi-Fi, laboratorium komputer, perpustakaan, serta lapangan olahraga.',
+                'content' => 'Fasilitas SMA Widya Darma meliputi masjid/musholla, ruang kelas dilengkapi AC, Wi-Fi, dan LCD proyektor, laboratorium komputer, perpustakaan, poliklinik/UKS, serta lapangan olahraga.',
             ],
             [
                 'category' => 'program',
@@ -45,7 +45,7 @@ class KnowledgeBaseSeeder extends Seeder
             [
                 'category' => 'ekskul',
                 'title' => 'Ekstrakurikuler di SMA Widya Darma',
-                'content' => 'SMA Widya Darma menyediakan beragam ekstrakurikuler sesuai minat dan bakat siswa, antara lain Karawitan, Tartil, PMR, Voli, Futsal, Pramuka, English Club, serta Seni Tari & Musik.',
+                'content' => 'SMA Widya Darma menyediakan 10 ekstrakurikuler: Karawitan, Tartil, PMR, Voli, Futsal, Pramuka, English Club, Music Club, KIR Club, dan Suporter.',
             ],
             [
                 'category' => 'kontak',

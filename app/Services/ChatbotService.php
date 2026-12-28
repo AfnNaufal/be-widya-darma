@@ -56,10 +56,10 @@ class ChatbotService
         'staf', 'wali kelas', 'tenaga pendidik', 'teacher', 'principal', 'registration', 'admission',
         // Fasilitas & Ekskul
         'ekskul', 'ekstrakurikuler', 'extracurricular', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal',
-        'voli', 'musik', 'tari', 'pmr', 'rohis', 'karawitan', 'tartil', 'english club', 'pentas seni',
+        'voli', 'musik', 'tari', 'pmr', 'rohis', 'karawitan', 'tartil', 'english club', 'music club', 'kir', 'kir club', 'suporter', 'pentas seni',
         'pembina', 'fasilitas', 'lab', 'laboratorium',
         'komputer', 'perpustakaan', 'lapangan', 'kantin', 'musholla', 'masjid', 'ruang', 'ruangan',
-        'aula', 'uks', 'bk', 'guru bk', 'bimbingan konseling', 'konseling', 'parkir', 'wifi', 'ac', 'kegiatan',
+        'aula', 'uks', 'poliklinik', 'lcd', 'proyektor', 'bk', 'guru bk', 'bimbingan konseling', 'konseling', 'parkir', 'wifi', 'ac', 'kegiatan',
         // Berita & Pengumuman
         'berita', 'pengumuman', 'kabar', 'terbaru', 'artikel', 'acara', 'event',
         // Kontak & Lokasi
@@ -233,8 +233,10 @@ class ChatbotService
             $websiteMatch = $this->searchWebsiteContent($searchQuery);
             $spmbNeedsConfirmation = $websiteMatch['topic'] === 'spmb'
                 && str_contains($websiteMatch['official_fallback'] ?? '', self::SPMB_UNCONFIRMED);
-            $asksAboutStatus = preg_match('/\b(?:jadwal|gelombang|status|buka|dibuka|tutup|ditutup|kapan|masih|sekarang)(?:nya)?\b/iu', $searchQuery);
-            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran|formulir|ambil formulir)(?:nya)?\b/iu', $searchQuery);
+            $asksTuHoursOrYear = preg_match('/\b(?:kantor\s+tu|tata\s+usaha|jam\s+(?:buka|kerja|layanan|operasional)|tahun\s+ajaran)\b/iu', $searchQuery) === 1;
+            $asksAboutStatus = ! $asksTuHoursOrYear
+                && preg_match('/\b(?:jadwal|gelombang|status|buka|dibuka|tutup|ditutup|kapan|masih|sekarang)(?:nya)?\b/iu', $searchQuery) === 1;
+            $asksForGuide = preg_match('/\b(?:panduan|alur|langkah|cara daftar|cara pendaftaran)(?:nya)?\b/iu', $searchQuery) === 1;
 
             if ($spmbNeedsConfirmation && ($asksAboutStatus || $asksForGuide)) {
                 $botResponseText = $asksForGuide
@@ -430,7 +432,7 @@ class ChatbotService
 
         $selected = new Collection(array_map(fn (int $id) => $catalog->get($id), array_values(array_unique($ids))));
 
-        return [$answer, $selected, $result['tokens_used']];
+        return [html_entity_decode($answer, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $selected, $result['tokens_used']];
     }
 
     /** @return array{slug: string, title: string, category: string, description: string} */
@@ -1089,7 +1091,7 @@ class ChatbotService
 
         $cms = $this->siteContent->published();
         $asksAboutDocuments = $this->containsAny($cleanQuery, ['panduan', 'syarat', 'dokumen', 'ijazah', 'skl', 'pas foto', 'pasfoto', 'berkas', 'latar']);
-        $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'formulir', 'ambil', 'serah', 'berkas', 'jam layanan', 'jam kerja', 'jam buka', 'jam operasional']);
+        $asksAboutSteps = $this->containsAny($cleanQuery, ['alur', 'panduan', 'cara', 'langkah', 'formulir', 'ambil', 'serah', 'berkas', 'kantor tu', 'tata usaha', 'buka jam', 'jam layanan', 'jam kerja', 'jam buka', 'jam operasional']);
         $asksAboutSchedule = $this->containsAny($cleanQuery, ['jadwal', 'gelombang', 'status', 'buka', 'dibuka', 'tutup', 'ditutup', 'kapan', 'masih', 'sekarang']);
         if ($cms !== [] || $asksAboutDocuments || $asksAboutSteps || $asksAboutSchedule) {
             $status = $cms[SiteContentService::SPMB_STATUS] ?? null;
@@ -1305,7 +1307,7 @@ class ChatbotService
         $ekskulTriggers = [
             'ekskul', 'ekstrakurikuler', 'extracurricular', 'klub', 'club', 'organisasi siswa',
             'pembina', 'osis', 'pramuka', 'paskibra', 'basket', 'futsal', 'voli', 'musik', 'tari',
-            'pmr', 'rohis', 'karawitan', 'tartil', 'english club',
+            'pmr', 'rohis', 'karawitan', 'tartil', 'english club', 'music club', 'kir', 'kir club', 'suporter',
         ];
 
         $isExplicit = $this->containsAny($cleanQuery, $ekskulTriggers);

@@ -1324,6 +1324,24 @@ class ChatbotFeatureTest extends TestCase
                 ->withArgs(fn (string $q, string $ctx) => $q === 'dokumen apa yang harus disiapkan?'
                     && str_contains($ctx, 'surat keterangan lulus'))
                 ->andReturn(['success' => true, 'text' => 'Siapkan fotokopi ijazah/SKL dan dokumen pendukung.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'tahun ajaran berapa yang lagi dibuka?'
+                    && str_contains($ctx, 'Tahun ajaran: 2027/2028'))
+                ->andReturn(['success' => true, 'text' => 'Tahun ajaran SPMB adalah 2027/2028, jadwal pastinya masih perlu dikonfirmasi.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => str_contains($q, 'kantor TU buka jam berapa?')
+                    && str_contains($ctx, '07.00–14.00 WIB'))
+                ->andReturn(['success' => true, 'text' => 'Kantor TU melayani pada jam 07.00–14.00 WIB.', 'tokens_used' => 20, 'error' => null]);
+
+            $mock->shouldReceive('generateAnswer')
+                ->once()
+                ->withArgs(fn (string $q, string $ctx) => $q === 'ambil formulirnya di mana?'
+                    && str_contains($ctx, 'kantor TU atau unduh'))
+                ->andReturn(['success' => true, 'text' => 'Formulir dapat diambil di kantor TU atau diunduh di halaman SPMB.', 'tokens_used' => 20, 'error' => null]);
         });
 
         $headers = ['Authorization' => 'Bearer '.$this->newToken()];
@@ -1340,13 +1358,17 @@ class ChatbotFeatureTest extends TestCase
                 ->assertJsonPath('data.is_answered', true);
         }
 
-        // Empty CMS SPMB status returns official confirmation notice (not out_of_scope)
-        $yearReply = $this->postJson('/api/chat/send', ['message' => 'tahun ajaran berapa yang lagi dibuka?'], $headers)
+        // Empty CMS SPMB status still lets "tahun ajaran berapa yang lagi dibuka?" reach Gemini when year exists
+        DB::table('site_content')->insert([
+            'key' => SiteContentService::SPMB_YEAR,
+            'value' => json_encode('2027/2028', JSON_THROW_ON_ERROR),
+        ]);
+        app(SiteContentService::class)->clearCache();
+
+        $this->postJson('/api/chat/send', ['message' => 'tahun ajaran berapa yang lagi dibuka?'], $headers)
             ->assertOk()
             ->assertJsonPath('data.topic', 'spmb')
-            ->assertJsonPath('data.is_answered', true)
-            ->json('data.bot_response');
-        $this->assertStringContainsString('perlu dikonfirmasi', $yearReply);
+            ->assertJsonPath('data.is_answered', true);
 
         // Clean formatted SPMB guide fallback (not raw key-value prefix)
         DB::table('site_content')->insert([
@@ -1354,6 +1376,11 @@ class ChatbotFeatureTest extends TestCase
             'value' => json_encode('Pendaftaran ditutup', JSON_THROW_ON_ERROR),
         ]);
         app(SiteContentService::class)->clearCache();
+
+        $this->postJson('/api/chat/send', ['message' => 'kantor TU buka jam berapa?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'spmb')
+            ->assertJsonPath('data.bot_response', 'Kantor TU melayani pada jam 07.00–14.00 WIB.');
 
         $guideReply = $this->postJson('/api/chat/send', ['message' => 'gimana alur pendaftarannya?'], $headers)
             ->assertOk()
@@ -1370,7 +1397,7 @@ class ChatbotFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.topic', 'spmb')
             ->json('data.bot_response');
-        $this->assertStringContainsString('kantor TU atau unduh', $formReply);
+        $this->assertSame('Formulir dapat diambil di kantor TU atau diunduh di halaman SPMB.', $formReply);
 
         $this->postJson('/api/chat/send', ['message' => 'cara buat dalgona'], $headers)
             ->assertOk()
@@ -1463,6 +1490,31 @@ class ChatbotFeatureTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.topic', 'ekskul')
             ->assertJsonPath('data.is_answered', true);
+    }
+
+    public function test_gemini_service_preserves_ampersand_while_escaping_xml_tags(): void
+    {
+        Http::fake(function ($request) {
+            $prompt = $request->data()['contents'][0]['parts'][0]['text'];
+            $this->assertStringContainsString('Pentas Seni & Gelar Karya', $prompt);
+            $this->assertStringNotContainsString('&amp;', $prompt);
+            $this->assertStringContainsString('&lt;script&gt;', $prompt);
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => [
+                        'parts' => [['text' => 'Pentas Seni & Gelar Karya Siswa 2026.']],
+                    ],
+                ]],
+                'usageMetadata' => ['totalTokenCount' => 30],
+            ], 200);
+        });
+
+        $service = new GeminiService('fake-key', 'gemini-2.5-flash-lite', 1500);
+        $result = $service->generateAnswer('ada pentas seni?', 'Pentas Seni & Gelar Karya <script>alert(1)</script>');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('Pentas Seni & Gelar Karya Siswa 2026.', $result['text']);
     }
 
     public function test_live_gemini_call_when_api_key_is_present(): void
