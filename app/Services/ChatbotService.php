@@ -40,7 +40,7 @@ class ChatbotService
     protected array $schoolKeywords = [
         // Identitas & Umum
         'sma', 'widya', 'darma', 'sekolah', 'profil', 'visi', 'misi', 'sejarah',
-        'akreditasi', 'kepala sekolah', 'struktur', 'organisasi', 'informasi', 'info',
+        'akreditasi', 'kepala sekolah', 'kepsek', 'struktur', 'organisasi', 'informasi', 'info',
         // Akademik & Program
         'jurusan', 'ipa', 'ips', 'bahasa', 'kurikulum', 'merdeka', 'kelas', 'pelajaran',
         'guru', 'pengajar', 'pendidik', 'prestasi', 'lulusan', 'alumni', 'program',
@@ -480,9 +480,9 @@ class ChatbotService
     {
         $normalized = strtolower($query);
 
-        // Jika mengandung kata kunci sekolah utuh
+        // Jika mengandung kata kunci sekolah utuh (termasuk imbuhan -nya/-ku/-mu)
         foreach ($this->schoolKeywords as $keyword) {
-            if (preg_match('/\b'.preg_quote($keyword, '/').'\b/iu', $normalized) === 1) {
+            if (preg_match('/\b'.preg_quote($keyword, '/').'(?:nya|ku|mu)?\b/iu', $normalized) === 1) {
                 return true;
             }
         }
@@ -1057,7 +1057,7 @@ class ChatbotService
      */
     protected function fetchTeacherContext(string $cleanQuery, array $keywords): ?string
     {
-        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf'];
+        $teacherTriggers = ['guru', 'pengajar', 'pendidik', 'tenaga pendidik', 'wali kelas', 'staf', 'kepala sekolah', 'kepsek'];
 
         if (! $this->containsAny($cleanQuery, $teacherTriggers)) {
             return null;

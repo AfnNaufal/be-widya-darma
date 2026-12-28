@@ -791,6 +791,50 @@ class ChatbotFeatureTest extends TestCase
         $this->assertStringNotContainsString('Pemikiran internal', $result['text']);
     }
 
+    public function test_school_keywords_match_indonesian_possessive_suffixes_and_principal_queries(): void
+    {
+        $admin = Admin::create(['name' => 'Admin kepsek', 'email' => 'kepsek-chat@example.test', 'password' => Str::random(36)]);
+        Teacher::create([
+            'admin_id' => $admin->admin_id,
+            'name' => 'Drs. Ahmad Kepala',
+            'role' => 'Kepala Sekolah',
+            'sort_order' => 1,
+        ]);
+
+        $this->mock(GeminiService::class, function (MockInterface $mock) {
+            $mock->shouldReceive('generateAnswer')
+                ->twice()
+                ->withArgs(fn (string $question, string $context) => str_contains($context, 'Drs. Ahmad Kepala')
+                    && str_contains($context, 'Kepala Sekolah'))
+                ->andReturn([
+                    'success' => true,
+                    'text' => 'Kepala sekolah saat ini adalah Drs. Ahmad Kepala.',
+                    'tokens_used' => 25,
+                    'error' => null,
+                ]);
+        });
+
+        $headers = ['Authorization' => 'Bearer '.$this->newToken()];
+
+        $this->postJson('/api/chat/send', ['message' => 'siapa kepala sekolahnya'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'guru')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'siapa gurunya?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'guru')
+            ->assertJsonPath('data.is_answered', true);
+
+        $this->postJson('/api/chat/send', ['message' => 'ekskulnya apa aja?'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'unknown');
+
+        $this->postJson('/api/chat/send', ['message' => 'tips warna kopi dalgona'], $headers)
+            ->assertOk()
+            ->assertJsonPath('data.topic', 'out_of_scope');
+    }
+
     public function test_live_gemini_call_when_api_key_is_present(): void
     {
         if (empty(config('services.gemini.api_key'))) {
